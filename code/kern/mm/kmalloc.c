@@ -77,11 +77,20 @@ static slob_t arena = {.next = &arena, .units = 1};
 static slob_t *slobfree = &arena;
 static bigblock_t *bigblocks;
 
+// 2411824: 活跃块按实际占用计数，缓存页单独计数，不伪装成泄漏或零占用。
+static size_t slob_live_bytes;
+static size_t big_live_bytes;
+static size_t heap_page_count;
+
 static void *__slob_get_free_pages(gfp_t gfp, int order)
 {
 	struct Page *page = alloc_pages(1 << order);
 	if (!page)
 		return NULL;
+	unsigned long flags;
+	spin_lock_irqsave(&slob_lock, flags);
+	heap_page_count += (size_t)1 << order;
+	spin_unlock_irqrestore(&slob_lock, flags);
 	return page2kva(page);
 }
 
@@ -89,14 +98,19 @@ static void *__slob_get_free_pages(gfp_t gfp, int order)
 
 static inline void __slob_free_pages(unsigned long kva, int order)
 {
+	unsigned long flags;
+	spin_lock_irqsave(&slob_lock, flags);
+	assert(heap_page_count >= ((size_t)1 << order));
+	heap_page_count -= (size_t)1 << order;
 	free_pages(kva2page((void *)kva), 1 << order);
+	spin_unlock_irqrestore(&slob_lock, flags);
 }
 
 static void slob_free(void *b, int size);
 
 static void *slob_alloc(size_t size, gfp_t gfp, int align)
 {
-	assert((size + SLOB_UNIT) < PAGE_SIZE);
+	assert(size > 0 && size <= PAGE_SIZE);
 
 	slob_t *prev, *cur, *aligned = 0;
 	int delta = 0, units = SLOB_UNITS(size);
@@ -134,6 +148,7 @@ static void *slob_alloc(size_t size, gfp_t gfp, int align)
 			}
 
 			slobfree = prev;
+			slob_live_bytes += (size_t)units * SLOB_UNIT;
 			spin_unlock_irqrestore(&slob_lock, flags);
 			return cur;
 		}
@@ -168,6 +183,12 @@ static void slob_free(void *block, int size)
 
 	/* Find reinsertion point */
 	spin_lock_irqsave(&slob_lock, flags);
+	// size == PAGE_SIZE 是新物理页加入空闲池，尚不属于活跃的小对象。
+	if (size != PAGE_SIZE) {
+		size_t bytes = (size_t)b->units * SLOB_UNIT;
+		assert(slob_live_bytes >= bytes);
+		slob_live_bytes -= bytes;
+	}
 	for (cur = slobfree; !(b > cur && b < cur->next); cur = cur->next)
 		if (cur >= cur->next && (b > cur || b < cur->next))
 			break;
@@ -208,20 +229,41 @@ kmalloc_init(void)
 size_t
 slob_allocated(void)
 {
-	return 0;
+	unsigned long flags;
+	spin_lock_irqsave(&slob_lock, flags);
+	size_t bytes = slob_live_bytes;
+	spin_unlock_irqrestore(&slob_lock, flags);
+	return bytes;
 }
 
 size_t
 kallocated(void)
 {
-	return slob_allocated();
+	unsigned long flags;
+	spin_lock_irqsave(&block_lock, flags);
+	size_t bytes = slob_live_bytes + big_live_bytes;
+	spin_unlock_irqrestore(&block_lock, flags);
+	return bytes;
 }
 
-static int find_order(int size)
+size_t
+kmalloc_pages(void)
+{
+	unsigned long flags;
+	spin_lock_irqsave(&slob_lock, flags);
+	size_t pages = heap_page_count;
+	spin_unlock_irqrestore(&slob_lock, flags);
+	return pages;
+}
+
+static int find_order(size_t size)
 {
 	int order = 0;
-	for (; size > 4096; size >>= 1)
+	size_t capacity = PAGE_SIZE;
+	while (capacity < size) {
+		capacity <<= 1;
 		order++;
+	}
 	return order;
 }
 
@@ -230,6 +272,9 @@ static void *__kmalloc(size_t size, gfp_t gfp)
 	slob_t *m;
 	bigblock_t *bb;
 	unsigned long flags;
+	if (size == 0 || size > ((size_t)PAGE_SIZE << KMALLOC_MAX_ORDER)) {
+		return NULL;
+	}
 
 	if (size < PAGE_SIZE - SLOB_UNIT)
 	{
@@ -249,6 +294,7 @@ static void *__kmalloc(size_t size, gfp_t gfp)
 		spin_lock_irqsave(&block_lock, flags);
 		bb->next = bigblocks;
 		bigblocks = bb;
+		big_live_bytes += (size_t)PAGE_SIZE << bb->order;
 		spin_unlock_irqrestore(&block_lock, flags);
 		return bb->pages;
 	}
@@ -280,6 +326,7 @@ void kfree(void *block)
 			if (bb->pages == block)
 			{
 				*last = bb->next;
+				big_live_bytes -= (size_t)PAGE_SIZE << bb->order;
 				spin_unlock_irqrestore(&block_lock, flags);
 				__slob_free_pages((unsigned long)block, bb->order);
 				slob_free(bb, sizeof(bigblock_t));
@@ -307,11 +354,11 @@ unsigned int ksize(const void *block)
 		for (bb = bigblocks; bb; bb = bb->next)
 			if (bb->pages == block)
 			{
-				spin_unlock_irqrestore(&slob_lock, flags);
+				spin_unlock_irqrestore(&block_lock, flags);
 				return PAGE_SIZE << bb->order;
 			}
 		spin_unlock_irqrestore(&block_lock, flags);
 	}
 
-	return ((slob_t *)block - 1)->units * SLOB_UNIT;
+	return (((slob_t *)block - 1)->units - 1) * SLOB_UNIT;
 }

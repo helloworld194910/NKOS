@@ -1,12 +1,11 @@
 #include <stdio.h>
 #include <ulib.h>
 
-/* try to load the kernel's TSS selector into the DS register */
+/* RISC-V 用户态不能写 supervisor CSR，必须由内核终止该进程。 */
 
 int
 main(void) {
-	// There is no such thing as TSS in RISC-V
-    // asm volatile("movw $0x28,%ax; movw %ax,%ds");
+    asm volatile("csrw sscratch, zero" ::: "memory");
     panic("FAIL: T.T\n");
 }
 

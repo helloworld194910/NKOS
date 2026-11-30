@@ -385,7 +385,6 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
         {
             pd0 = page2kva(pde2page(pde1));
             // try to free all page tables
-            free_pd0 = 1;
             do
             {
                 pde0 = pd0[PDX0(d0start)];
@@ -407,11 +406,16 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
                         pd0[PDX0(d0start)] = 0;
                     }
                 }
-                else
-                    free_pd0 = 0;
                 d0start += PTSIZE;
             } while (d0start != 0 && d0start < d1start + PDSIZE && d0start < end);
-            // free level 0 page directory only when all pde0s in it are already invalid
+            // 2411824: 当前 VMA 可能只覆盖目录的一部分，必须检查整个目录。
+            free_pd0 = 1;
+            for (int i = 0; i < NPDEENTRY; i++) {
+                if (pd0[i] & PTE_V) {
+                    free_pd0 = 0;
+                    break;
+                }
+            }
             if (free_pd0)
             {
                 free_page(pde2page(pde1));
@@ -431,7 +435,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
     assert(start % PGSIZE == 0 && end % PGSIZE == 0);
     assert(USER_ACCESS(start, end));
 
-    // 只沿用硬件可见的权限位；页表项中的软件位（如 COW 标记）不随页复制。
+    // 硬件权限与软件 COW 状态分开处理，原本只读的页面仍保持只读。
     const uint32_t perm_mask = PTE_U | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D;
 
     do
@@ -447,6 +451,11 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
         {
             struct Page *page = pte2page(*ptep);
             uint32_t perm = (*ptep & perm_mask);
+            // 2411824: 已降权的 COW 页再次 fork 时仍需保留 COW 语义。
+            // 深拷贝获得私有页，应恢复它原本的可写权限而不继承 COW 标记。
+            if (*ptep & PTE_COW) {
+                perm |= share ? PTE_COW : (PTE_R | PTE_W | PTE_D);
+            }
 
             if (share)
             {

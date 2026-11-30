@@ -419,6 +419,8 @@ init_main(void *arg)
     (void)arg;
     cprintf("this initproc, pid = %d, name = \"%s\"\n", current->pid, get_proc_name(current));
     size_t free_before = nr_free_pages();
+    size_t heap_before = kallocated();
+    size_t heap_pages_before = kmalloc_pages();
     int pid = kernel_thread(user_main, NULL, 0);
     if (pid <= 0) {
         panic("create user_main failed: %d", pid);
@@ -438,14 +440,17 @@ init_main(void *arg)
     assert(list_prev(&proc_list) == &initproc->list_link);
     cprintf("all user-mode processes have quit.\n");
 
-    // kallocated() 是占位统计；只在物理页计数真正恢复时输出内存检查通过。
+    // 分别验证活跃堆对象和非堆物理页；SLOB 缓存仍被分配器持有，并非泄漏。
     size_t free_after = nr_free_pages();
-    if (free_after == free_before) {
-        cprintf("init check memory pass.\n");
-    } else {
-        cprintf("init check memory failed: free pages before=%lu, after=%lu "
-                "(check page-table cleanup and SLOB caches).\n", free_before, free_after);
+    size_t heap_after = kallocated();
+    size_t heap_pages_after = kmalloc_pages();
+    if (heap_after != heap_before ||
+        free_after + heap_pages_after != free_before + heap_pages_before) {
+        panic("init memory mismatch: free %lu -> %lu, heap bytes %lu -> %lu, "
+              "heap pages %lu -> %lu", free_before, free_after,
+              heap_before, heap_after, heap_pages_before, heap_pages_after);
     }
+    cprintf("init check memory pass.\n");
     kmonitor(NULL);
     while (1) {
         schedule();
