@@ -1283,7 +1283,7 @@ make -B -j1 -C code \
 
 该测试没有执行 RV64 用户库的 `ecall` 或真实 `sret`，`pgdir` 场景检查的是分发调用，真实页表输出待 QEMU 验证。
 
-### 5.3 完整构建与待完成的整机验证
+### 5.3 个人阶段的完整构建
 
 ```bash
 make -j1 -C code > /tmp/lab5-yang-1d3fe34-build.log 2>&1
@@ -1294,7 +1294,7 @@ tail -n 30 /tmp/lab5-yang-1d3fe34-build.log
 在 `1d3fe34` 上，构建编译了内核和用户程序，执行到 `+ ld bin/kernel` 后因 `do_execve` 和 `do_wait` 未定义停止，退出码为 2。`user/testbss.c` 越界写的编译警告对应其测试异常路径，实际停止点是内核链接。此提交还没有 QEMU 串口结果或课程评分。
 
 
-整合后按同一源码提交先完整构建，再记录 `make -C code qemu` 和 `make -C code grade` 的真实输出。重点核对 `Syscall`、`Process Control`、`hello`、`pgdir`、`badarg`、`yield`、`exit`、`spin` 和 `forktest`。`waitkill` 是课包中的补充用例，补测可中断等待和孤儿托管，单独记录运行结果。
+上面的链接错误只出现在个人阶段。共享分支已接上 `do_execve()` 和 `do_wait()`，我在整合版上的实际结果见 5.6。
 
 
 
@@ -1467,6 +1467,41 @@ make -C code qemu
 这些临时用例的输出分别包含 `B wait cross-page/COW and invalid exec: PASS`、`B staged user exec (9001 bytes): PASS` 和 `B exec out-of-memory exit and parent survival: PASS`。其中，读取无效输入失败与释放旧地址空间后装载失败采用不同处理，检查的是原进程和父进程的实际去向，而非只看 exec 的一个返回值。
 
 【此处应放置截图：在保留本轮临时验证文件的环境执行 `cat /tmp/lab5-b-oom-bmodule.log`，截取上述三条 B 模块补充检查 PASS 和最后的内存检查通过；该文件来自联调临时副本，不是原课程评分用例。】
+
+### 5.6 杨茜茹整合复验
+
+**记录人：** 2412790-杨茜茹
+
+2026-12-01，我在 WSL 用 RISC-V GCC 10.2.0 和 QEMU 4.1.1 复验共享提交 `a31520b`。COW 版用该提交的源码直接构建；普通 `fork` 对照只在临时副本中将 `dup_mmap()` 对 `copy_range()` 的 `share` 参数从 1 改成 0。两版均执行工程原有的 `make grade`，然后独立启动指定 QEMU 用例查看串口输出。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| 普通 `fork` 与 COW 的课程评分 | 两版均为 `130/130`，`divzero`、`exit`、`yield`、`spin` 和 `forktest` 的 `check result`、`check output` 均通过。 |
+| 普通 `fork` 的独立 `forktest` | 编号 0–31 均有完整输出，随后出现 `forktest pass.`、用户进程退出和内存检查通过。 |
+| COW 的独立 `forktest` | 出现 `forktest pass.`、`all user-mode processes have quit.` 和 `init check memory pass.`。串口有 31 行完整的子进程输出，编号 24 的一行被编号 23 和 22 的输出打断，见下文。脚本的完整行检查显示 `FAIL`。 |
+| COW 的 `waitkill` | 两次终止请求均成功，出现 `kill parent ok.`、`kill child1 ok.`；用户进程退出后通过内存检查。 |
+| COW 的 `cowtest` | 子进程读回 `2222`，父进程仍为 `1111`；`cowtest pass.` 和内存检查均出现。 |
+
+COW 的 `forktest` 串口原文中，编号 24 的输出被拆成了两段：
+
+```text
+I am chI am child 23
+I am child 22
+ild 24
+forktest pass.
+all user-mode processes have quit.
+init check memory pass.
+```
+
+我核对了用户库，`cprintf()` 经 `cputch()` 逐字符调用 `sys_putc()`，字符之间可以发生调度。这次串口记录显示子进程的输出交错，内核仍跑完了等待并通过内存检查。原评分结果与这项独立脚本的完整行检查分别保留。
+
+![普通 fork 与 COW 两版的课程评分](screenshots/yang-retest-a31520b-grade.png)
+
+图　普通 `fork` 和 COW 两版的 `forktest` 均通过原评分检查，两版总分均为 `130/130`。
+
+![COW 版 forktest 串口与内存检查](screenshots/yang-retest-a31520b-forktest.png)
+
+图　编号 24 的字符被其他子进程输出插开。随后 `forktest` 完成，全部用户进程退出，内存检查通过。
 
 ---
 
