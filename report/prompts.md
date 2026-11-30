@@ -4,11 +4,13 @@
 
 以下是按指导书、实际工程和本人实现整理的可复现提示词。任务一至三的依据是前置迁移提交 `6e9bc57` 和杨茜茹的功能提交 `1d3fe34`；任务四、五的依据是基线 `c559c90` 和程子涵的分支 `lab5cheng` 上的提交。复现命令、实测结果及当前构建限制见 [实验报告第五章](report.md#verification)。
 
+
 | 实验任务 | 负责人 | 完整提示词 |
 | --- | --- | --- |
 | Lab2–4 前置代码迁移与兼容 | 2412790-杨茜茹 | [迁移全队共用基线](#yang-prerequisites) |
 | 模块一：用户态系统调用 | 2412790-杨茜茹 | [接通 Trap 与系统调用 ABI](#yang-syscall) |
 | 模块四：退出、让出与终止 | 2412790-杨茜茹 | [实现进程控制与回收衔接](#yang-process-control) |
+| 模块二：创建加载第一个用户进程 | 2411824-于蕾 | [六项任务的完整提示词](#yu-module2) |
 | 模块三：复制用户进程 | 2413921-程子涵 | [实现 fork 与地址空间复制](#cheng-fork) |
 | Challenge：写时复制 | 2413921-程子涵 | [实现写时复制](#cheng-cow) |
 
@@ -436,3 +438,1284 @@
 
 **Requirements**　用 `make run-nox-cowtest` 运行。依赖模块二提供 `load_icode()`、U 态返回和 `do_wait()`，模块二合入前无法整机执行。
 
+<a id="yu-module2"></a>
+
+## 模块二：创建加载第一个用户进程的六项提示词
+
+**负责人：** 2411824-于蕾
+
+下面保留我在实现模块二时使用的六项提示词，顺序与实验报告中的实现过程一致。“任务一已完成、其余任务尚未补齐”等描述对应当时的初始基线。后续联调增加了分配器真实统计并修正页表、COW 和 RISC-V 用例，最终代码及验证结果见 [模块二及整合验证](report.md#yu-verification) 和 [问题与修复记录](fix-record.md)。
+
+| 顺序 | 目标文件 | 必须实现或核对的对象 |
+| --- | --- | --- |
+| 任务一 | `code/kern/process/proc.c` | `alloc_proc()`、`kernel_thread()`、`copy_thread()` |
+| 任务二 | `code/kern/trap/trapentry.S` | `RESTORE_ALL` 的 U/S 双向恢复 |
+| 任务三 | `code/kern/process/proc.c` | `load_icode()`、模块内部新增的 `validate_icode()` |
+| 任务四 | `code/kern/process/proc.c` | `do_execve()`、`kernel_execve()` |
+| 任务五 | `code/kern/process/proc.c` | `do_wait()` |
+| 任务六 | `code/kern/process/proc.c` | `init_main()`、`user_main()` 与启动链连接 |
+
+`copy_thread()` 与 `RESTORE_ALL` 是 B 需要衔接的上下文工作；`validate_icode()` 是本文明确要求新增的文件内部辅助函数，不是框架原有接口。
+
+任务一在当前代码中已经完成，执行时核对并保留正确实现即可。其余任务的函数在当前基线中尚未补齐。每个任务完成后应保留前面任务的正确实现；依赖后续任务尚未具备时，不得通过空实现、固定返回值或绕过调用来伪造完整运行。
+
+保留现有 `lab4`、`lab5 function2` 标记，不得修改其他成员的学号和注释。不新增跨文件接口，不引入新的调度、内存管理或进程登记机制。仅将本任务对应的 `function2` 标记后的 `YOUR CODE` 替换为学号 `2411824`；不要提前替换其他任务尚未实现位置的标记。
+
+
+### 任务一：PCB 初始化与首次运行上下文
+
+[PROMPT]:
+
+**任务**：完善 `code/kern/process/proc.c` 中模块二的 PCB 初始化与首次运行上下文，涉及以下三个函数：
+
+```c
+static struct proc_struct *alloc_proc(void);
+int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags);
+static void copy_thread(struct proc_struct *proc, uintptr_t esp,
+                        struct trapframe *tf);
+```
+
+本任务为后续创建第一个用户进程提供进程描述符、内核线程启动帧和子进程首次运行上下文。
+
+实现思路是：`alloc_proc()` 创建尚未登记、尚未就绪的 PCB；`kernel_thread()` 构造一个返回 S 态执行的模板 trapframe，并复用现有 `do_fork()`；`copy_thread()` 把模板现场复制到子进程自己的内核栈，设置子进程返回值和首次调度入口。新进程首次获得 CPU 后，应沿现有的 `forkret → forkrets → __trapret → sret` 路径恢复现场。
+
+**操作要求**：
+
+你必须在项目中修改实际文件，而不是仅展示代码。当前三个函数已有 Lab4 迁移实现，应逐项核对并补齐 Lab5 约定，已经正确的逻辑应保留，不要重复定义函数。
+
+允许修改的范围仅限：
+
+- `code/kern/process/proc.c` 中上述三个函数的函数体；
+- 与上述函数直接相关、需要更新的注释。
+
+禁止修改：
+
+- `do_fork()`、`copy_mm()`、`put_mm()` 等 C 负责的实现；
+- `do_exit()`、`do_yield()`、`do_kill()` 等 A 负责的实现；
+- `proc_init()`、`init_main()`、`proc_run()`、进程登记和亲属链辅助函数；
+- `proc.h`、`trap.h` 中已有的结构体布局和接口；
+- `entry.S`、`switch.S`、`trapentry.S`；
+- 测试代码、构建脚本及其他文件。
+
+保留现有 `lab4`、`lab5 function2` 标记，不得修改其他成员的学号和注释。不新增跨文件接口，不引入新的调度、内存管理或进程登记机制。仅将本任务三个函数对应的 `function2` 标记后的 `YOUR CODE` 替换为学号 `2411824`；不要提前替换其他任务尚未实现位置的标记。
+
+**输出要求**：
+
+直接在真实文件中完成必要修改，提交完整可用的函数实现。最后仅简要说明修改了哪些函数；不生成报告、截图、实验问答或提交记录。
+
+以下 `[RELY]` 均依据当前工程。若执行时工程发生变化，应先核对真实定义，不得照搬其他版本 ucore 的字段和接口。
+
+[RELY]
+
+**1. PCB 定义**
+
+`code/kern/process/proc.h` 当前定义为：
+
+```c
+struct context {
+    uintptr_t ra;
+    uintptr_t sp;
+    uintptr_t s0;
+    uintptr_t s1;
+    uintptr_t s2;
+    uintptr_t s3;
+    uintptr_t s4;
+    uintptr_t s5;
+    uintptr_t s6;
+    uintptr_t s7;
+    uintptr_t s8;
+    uintptr_t s9;
+    uintptr_t s10;
+    uintptr_t s11;
+};
+
+struct proc_struct {
+    enum proc_state state;
+    int pid;
+    int runs;
+    uintptr_t kstack;
+    volatile bool need_resched;
+    struct proc_struct *parent;
+    struct mm_struct *mm;
+    struct context context;
+    struct trapframe *tf;
+    uintptr_t pgdir;
+    uint32_t flags;
+    char name[PROC_NAME_LEN + 1];
+    list_entry_t list_link;
+    list_entry_t hash_link;
+    int exit_code;
+    uint32_t wait_state;
+    struct proc_struct *cptr, *yptr, *optr;
+};
+```
+
+其中：
+
+- `PROC_UNINIT` 表示已分配但尚未就绪；
+- `PROC_NAME_LEN` 为 `15`；
+- `pgdir` 保存页表根的**物理地址**；
+- `cptr` 指向最新的子进程，`optr` 指向更老的兄弟，`yptr` 指向更新的兄弟；
+- 当前结构体没有 `cr3`、`need_sched` 等其他版本中的字段。
+
+**2. trapframe 定义**
+
+`code/kern/trap/trap.h` 提供：
+
+```c
+struct trapframe {
+    struct pushregs gpr;
+    uintptr_t status;
+    uintptr_t epc;
+    uintptr_t tval;
+    uintptr_t cause;
+};
+```
+
+`pushregs` 按 RISC-V 的 `x0` 至 `x31` 顺序保存全部通用寄存器，其中包括：
+
+```c
+uintptr_t sp;
+uintptr_t s0;
+uintptr_t s1;
+uintptr_t a0;
+```
+
+上述四项仅列出本任务涉及的字段，不是完整结构体定义，也不表示它们在结构体中相邻。完整布局以真实头文件为准。
+
+当前 RV64 工程的 trapframe 占 `36 * REGBYTES`，必须沿用现有布局。
+
+**3. 内存与基础接口**
+
+```c
+// code/kern/mm/kmalloc.h
+void *kmalloc(size_t n);
+void kfree(void *objp);
+
+// code/kern/mm/pmm.h
+extern uintptr_t boot_pgdir_pa;
+extern pde_t *boot_pgdir_va;
+
+// code/kern/process/proc.h
+int do_fork(uint32_t clone_flags, uintptr_t stack,
+            struct trapframe *tf);
+```
+
+此外已有：
+
+- `memset()`：声明位于 `code/libs/string.h`；
+- `list_init()`：位于 `code/libs/list.h`；
+- `KSTACKSIZE`：定义于 `code/kern/mm/memlayout.h`，等于 `KSTACKPAGE * PGSIZE`；
+- `CLONE_VM`：定义于 `code/libs/unistd.h`，表示共享地址空间；
+- `read_csr(sstatus)`、`SSTATUS_SPP`、`SSTATUS_SPIE`、`SSTATUS_SIE`：由 `code/libs/riscv.h` 提供。
+
+注意，`boot_pgdir_va` 是内核虚拟地址，不能直接赋给要求物理地址的 `proc->pgdir`。
+
+**4. 已有创建与首次运行链路**
+
+当前 `do_fork()` 已负责：
+
+1. 调用 `alloc_proc()`；
+2. 设置父进程；
+3. 分配内核栈；
+4. 调用 `copy_mm()`；
+5. 调用 `copy_thread()`；
+6. 分配 PID、登记进程、建立亲属链并唤醒；
+7. 创建失败时回收已分配资源。
+
+上述工作不得在本任务的三个函数中重复执行。
+
+`proc.c` 已有：
+
+```c
+static void forkret(void) {
+    forkrets(current->tf);
+}
+```
+
+`code/kern/trap/trapentry.S` 已有 `forkrets`，其行为是将 `sp` 设置为传入的 trapframe 地址，再跳转到 `__trapret`。
+
+`code/kern/process/entry.S` 中的 `kernel_thread_entry` 使用：
+
+- `s0` 保存线程函数地址；
+- `s1` 保存线程参数；
+- 将 `s1` 移入 `a0` 后调用 `s0`；
+- 线程函数返回后调用 `do_exit()`，返回值作为退出码。
+
+当前 `RESTORE_ALL` 尚待后续任务补齐 U/S 双向恢复。本任务只准备与该恢复路径一致的上下文，不修改汇编入口。
+
+[GUARANTEE]
+
+必须核对并完善的全部接口为：
+
+```c
+static struct proc_struct *alloc_proc(void);
+
+int kernel_thread(int (*fn)(void *), void *arg,
+                  uint32_t clone_flags);
+
+static void copy_thread(struct proc_struct *proc, uintptr_t esp,
+                        struct trapframe *tf);
+```
+
+必须维持以下系统约束：
+
+- PCB 初始化、资源分配、进程登记各自遵守现有职责，不能重复执行；
+- 未完成创建的进程不能被提前标记为 `PROC_RUNNABLE`；
+- 每个子进程使用自己的内核栈和 trapframe；
+- trapframe 与 `context` 是不同层次的现场，二者都必须设置正确；
+- `copy_thread()` 同时服务于内核线程创建和用户进程 fork，不能将所有子进程强制设置为 S 态；
+- 不推进 `tf->epc`；系统调用入口已经负责推进用户 `ecall` 的返回地址；
+- 不新增物理页分配、地址空间复制、引用计数调整或 PID 分配；
+- 不通过修改 A、C 的函数来绕过本任务的接口约定。
+
+[SPECIFICATION]
+
+#### alloc_proc 函数
+
+**Pre-Condition**：
+
+- 内核堆分配器已初始化；
+- `boot_pgdir_pa` 已由内存管理模块建立。
+
+**Post-Condition**：
+
+成功时返回完整初始化、尚未登记的 PCB；失败时返回 `NULL`。
+
+**Case 1：PCB 分配成功**
+
+必须建立以下初值：
+
+| 字段 | 初值 |
+| --- | --- |
+| `state` | `PROC_UNINIT` |
+| `pid` | `-1` |
+| `runs` | `0` |
+| `kstack` | `0` |
+| `need_resched` | `0` |
+| `parent` | `NULL` |
+| `mm` | `NULL` |
+| `context` | 所有字段为 `0` |
+| `tf` | `NULL` |
+| `pgdir` | `boot_pgdir_pa` |
+| `flags` | `0` |
+| `name` | 整个数组清零 |
+| `list_link` | 独立、空的双向循环链表节点 |
+| `hash_link` | 独立、空的双向循环链表节点 |
+| `exit_code` | `0` |
+| `wait_state` | `0` |
+| `cptr`、`yptr`、`optr` | 全部为 `NULL` |
+
+**Case 2：PCB 分配失败**
+
+- `kmalloc()` 返回 `NULL` 时直接返回 `NULL`；
+- 不解引用空指针；
+- 不改变进程链表、哈希表、亲属链和进程总数。
+
+**Requirements**：
+
+- 使用 `kmalloc(sizeof(struct proc_struct))` 分配 PCB；
+- 两个链表节点必须分别调用 `list_init()`，不能只依赖清零；
+- 可以整体清零后设置特殊初值，也可以逐字段初始化，但不能遗漏字段；
+- 不分配内核栈、用户地址空间或 PID；
+- 不调用 `hash_proc()`、`set_links()`、`wakeup_proc()`。
+
+#### kernel_thread 函数
+
+**Pre-Condition**：
+
+- `fn` 为有效的内核线程入口；
+- `arg` 是传递给入口函数的参数，可以为 `NULL`；
+- 当前进程和现有 `do_fork()` 创建路径已可用。
+
+**Post-Condition**：
+
+通过现有 `do_fork()` 创建线程，并原样返回其结果。
+
+**Case 1：成功创建内核线程**
+
+- 构造并完整清零局部 `struct trapframe`；
+- `tf.gpr.s0` 保存 `fn`；
+- `tf.gpr.s1` 保存 `arg`；
+- `tf.epc` 指向现有 `kernel_thread_entry`；
+- `tf.status` 以当前 `sstatus` 为基础，置位 `SSTATUS_SPP`、`SSTATUS_SPIE`，清除 `SSTATUS_SIE`；
+- 调用 `do_fork(clone_flags | CLONE_VM, 0, &tf)`；
+- 返回创建得到的子进程 PID。
+
+**Case 2：底层创建失败**
+
+- 原样返回 `do_fork()` 的负错误码；
+- 不额外释放已经由 `do_fork()` 回滚的资源；
+- 不把失败结果替换为成功。
+
+**Requirements**：
+
+- 保留调用者传入的其他 `clone_flags`，不能直接用 `CLONE_VM` 覆盖；
+- 通过现有 `s0/s1` 协议传递函数和参数，不改为其他未经汇编入口支持的寄存器约定；
+- 本函数不直接调用 `fn`，不直接切换上下文；
+- 不在这里分配内核栈或手工登记进程；
+- 设置 `SPIE` 供 `sret` 恢复中断使能，不能提前设置 `SIE`。
+
+#### copy_thread 函数
+
+**Pre-Condition**：
+
+- `proc` 为有效的新建 PCB；
+- `proc->kstack` 指向已成功分配的内核栈；
+- 内核栈大小为 `KSTACKSIZE`；
+- `tf` 指向有效的源 trapframe；
+- 当前调用约定中，内核线程传入 `esp == 0`，用户进程 fork 传入需要继承的用户栈指针。
+
+**Post-Condition**：
+
+子进程拥有独立 trapframe，且其 `context` 能让首次调度进入现有 `forkret()`。
+
+**Case 1：公共现场复制**
+
+- 将目标 trapframe 放在子进程内核栈顶部：
+
+```c
+proc->tf =
+    (struct trapframe *)(proc->kstack + KSTACKSIZE) - 1;
+```
+
+- 完整复制 `*tf` 到 `*proc->tf`；
+- 设置 `proc->tf->gpr.a0 = 0`；
+- 不修改调用者的源 trapframe；
+- 不让 `proc->tf` 指向调用者的局部变量或父进程的内核栈。
+
+**Case 2：内核线程，`esp == 0`**
+
+- 设置 `proc->tf->gpr.sp = (uintptr_t)proc->tf`；
+- 保留模板中的 `kernel_thread_entry`、`s0`、`s1` 和 S 态返回属性；
+- 恢复后必须在子线程自己的内核栈中运行。
+
+**Case 3：用户进程 fork，`esp != 0`**
+
+- 设置 `proc->tf->gpr.sp = esp`；
+- 保留源 trapframe 的用户入口、特权级和其他寄存器现场；
+- 不设置 `SSTATUS_SPP`；
+- 不再次推进 `epc`；
+- 子进程恢复后通过 `a0 == 0` 观察到 fork 的子进程返回值。
+
+**Case 4：首次调度上下文**
+
+无论上述哪条路径，都必须设置：
+
+```c
+proc->context.ra = (uintptr_t)forkret;
+proc->context.sp = (uintptr_t)proc->tf;
+```
+
+在设置上述两个字段前显式清零 `proc->context`，确保其余 `context` 字段为零；不要把源 trapframe 的 `s0/s1` 错放到 `context` 中，源寄存器现场仍由 trapframe 恢复。
+
+**Requirements**：
+
+- `context.sp` 指向内核栈中的 trapframe，不能设成用户栈指针；
+- `context.ra` 指向 `forkret`，不能直接指向用户 ELF 入口或线程函数；
+- 内核栈中的 trapframe 不得越界，并保持当前 RV64 调用约定要求的对齐；
+- 不分配或释放资源，不修改进程状态、PID、亲属链及 `mm` 引用计数；
+- 不写 `sscratch`、`satp`，不主动执行调度；这些操作由对应的切换和异常恢复路径完成。
+
+---
+
+### 任务二：U/S 双向异常返回
+
+[PROMPT]:
+
+**任务**：在 `code/kern/trap/trapentry.S` 的 `RESTORE_ALL` 宏内，完善 `#lab3：填写你在lab3中实现的代码，并进行修改补充` 标记对应的上下文恢复逻辑，使同一条 `__trapret → sret` 路径既能返回 S 态，也能返回 U 态。
+
+关键思路是通过 trapframe 保存的 `status.SPP` 判断返回目标。返回 U 态前，`sscratch` 必须保存该进程下一次陷入内核时使用的内核栈地址；返回 S 态时，`sscratch` 必须为零。所有寄存器恢复前仍以 trapframe 地址为 `sp`，最后才恢复被中断现场的 `sp`，避免后续加载误用用户栈或其他栈地址。
+
+**操作要求**：你必须在项目中修改实际文件，而不是仅展示代码。
+
+仅允许修改 `code/kern/trap/trapentry.S` 中 `RESTORE_ALL` 的宏体及其直接相关注释，可以在宏内新增 `LOCAL` 标签。保留已有 `lab3` 标记和其他成员署名，在新增实现处标注 `2411824`。
+
+禁止修改 `SAVE_ALL`、`__alltraps`、`__trapret`、`forkrets` 的现有接口和控制流；禁止修改 `trap.c`、`trap.h`、`proc.c`、`switch.S`、`entry.S`、CSR 宏定义、测试和构建文件。不得改变 trapframe 布局，不得通过关闭全部用户中断或改写异常分发掩盖恢复问题。
+
+**输出要求**：直接写入完整宏实现，保留已存在的寄存器恢复代码和必要注释。实现应能汇编，并与任务一的首次调度上下文及后续任务构造的用户 trapframe 配套。最后仅简要列出修改位置和实际验证结果，不生成其他文档。
+
+[RELY]
+
+`code/kern/trap/trap.h` 中的布局为：
+
+```c
+struct trapframe {
+    struct pushregs gpr; // x0 至 x31，依次占 32 个 uintptr_t
+    uintptr_t status;
+    uintptr_t epc;
+    uintptr_t tval;
+    uintptr_t cause;
+};
+```
+
+当前 RV64 工程中 `REGBYTES == 8`，相关偏移为：
+
+| 字段 | 相对 trapframe 起始地址的偏移 |
+| --- | --- |
+| `gpr.sp`，即 x2 | `2 * REGBYTES` |
+| `status` | `32 * REGBYTES` |
+| `epc` | `33 * REGBYTES` |
+| `tval` | `34 * REGBYTES` |
+| `cause` | `35 * REGBYTES` |
+| 整个 trapframe | `36 * REGBYTES` |
+
+`riscv.h` 已提供 `LOAD`、`STORE`、`REGBYTES`、`SSTATUS_SPP` 等宏。当前 `SAVE_ALL` 的协议是：
+
+1. 执行 `csrrw sp, sscratch, sp`；原 `sscratch != 0` 表示从 U 态进入，交换后在内核栈保存现场。
+2. 原 `sscratch == 0` 表示从 S 态进入，取回原 S 态 `sp` 并在当前内核栈保存现场。
+3. 保存原现场的 `sp` 到 trapframe 的 x2 槽位。
+4. 将 `sscratch` 清零，保证内核处理期间嵌套异常仍使用当前内核栈。
+
+`__trapret` 已负责执行 `RESTORE_ALL` 后的 `sret`。`forkrets(tf)` 将 `sp` 设置为 `tf` 后跳到 `__trapret`，因此首次运行也必须适用本宏。当前 `RESTORE_ALL` 已恢复通用寄存器及 `sstatus/sepc`，缺少完整的返回模式对应的 `sscratch` 设置。
+
+[GUARANTEE]
+
+必须修改的对象是现有汇编宏：
+
+```asm
+.macro RESTORE_ALL
+    # 完整的 U/S 双向恢复逻辑
+.endm
+```
+
+必须保持的入口为现有 `__trapret`、`forkrets`；本任务不新增 C 接口、不增加 trapframe 字段、不增加全局状态。宏内可以使用尚未恢复的暂存寄存器，但必须最终恢复它们的原值。
+
+[SPECIFICATION]
+
+#### RESTORE_ALL 宏
+
+**Pre-Condition**：
+
+- 当前运行在 S 态，`sp` 指向完整、有效的 trapframe；
+- 恢复期间中断保持关闭；保存的 `status` 不得要求在现场恢复中途开启 `SIE`；
+- 保存的 `status.SPP`、`epc` 和 `gpr.sp` 已由陷入路径或进程创建/装载路径设置正确。
+
+**Post-Condition**：
+
+- `sstatus`、`sepc` 和 x1 至 x31 按 trapframe 恢复；
+- x0 保持硬件零寄存器语义；
+- `sscratch` 与即将返回的特权级一致；
+- 随后的 `sret` 从保存的 `epc`、保存的栈指针继续运行。
+
+**Case 1：返回 U 态，保存的 `status & SSTATUS_SPP` 为零**：
+
+- 在 `sp` 仍指向 trapframe 时，计算 `sp + 36 * REGBYTES`；
+- 将该地址写入 `sscratch`，作为下一次 U→S 陷入的内核栈锚点；
+- 恢复 `sstatus` 和 `sepc`，恢复通用寄存器；
+- 最后从 x2 槽位恢复用户 `sp`；
+- 不把用户栈指针写入 `sscratch`。
+
+**Case 2：返回 S 态，保存的 `status & SSTATUS_SPP` 非零**：
+
+- 显式保证 `sscratch == 0`；
+- 从同一套槽位恢复 CSR 和通用寄存器，最后恢复保存的内核 `sp`；
+- 不把“trapframe 之后的地址”当作本次返回的内核 `sp`，返回栈指针必须取自 x2 槽位。
+
+**Case 3：内核在处理用户异常期间再次陷入**：
+
+- 内层 S 态现场恢复后，`sscratch` 仍为零；
+- 外层最终返回 U 态时，再根据外层 trapframe 设置内核栈锚点；
+- 不因内层异常覆盖外层保存的用户 `sp` 和返回地址。
+
+**Case 4：新线程或首个用户程序首次返回**：
+
+- 由 `forkrets(tf)` 直接进入的现场与普通异常返回使用相同规则；
+- 不要求之前真实发生过一次用户陷入；
+- 不依赖进入宏前的 `sscratch` 保存了正确内核栈地址。
+
+**Requirements**：
+
+- 先读取用于判断模式及设置 CSR 的帧内容，再恢复被借用的临时寄存器；
+- `sp` 必须最后恢复，恢复后不得继续按旧 trapframe 基址加载；
+- `tval/cause` 只是诊断记录，不需要写回只读或不适合作为返回状态的 CSR；
+- 不在本宏推进 `epc`，不重设统一的 `SPP`，不强制把所有现场返回 U 态或 S 态；
+- 不在宏内额外执行 `sret`，保留 `__trapret` 中唯一的返回指令。
+
+---
+
+### 任务三：ELF 校验、装载与用户栈建立
+
+[PROMPT]:
+
+**任务**：在 `code/kern/process/proc.c` 文件尾部 `//lab5 function2 YOUR CODE` 所属的模块二区域新增：
+
+```c
+static int validate_icode(const unsigned char *binary, size_t size);
+static int load_icode(unsigned char *binary, size_t size);
+```
+
+`validate_icode()` 是本任务新增的文件内部辅助函数，负责在读取 ELF 各部分前完成边界和格式校验，不修改进程资源；`load_icode()` 负责新建用户地址空间，逐页装入 ELF 的可装载段，建立用户栈，设置用户 trapframe，并使当前进程切换到新页表。
+
+装载应遵循“先校验、后建立 VMA、再分配页面、最后提交进程状态”的顺序。文件数据只复制 `p_filesz` 字节；内存中多出的 `p_memsz - p_filesz` 部分为 BSS，必须为零。ELF 段的起始地址可能不在页边界，必须按每页与段区间的交集计算复制偏移，不能把文件起始数据简单复制到整页开头。
+
+**操作要求**：你必须在项目中修改实际文件，而不是仅展示代码。
+
+仅允许在 `code/kern/process/proc.c` 的模块二区域新增上述两个函数、其需要的 `static` 辅助函数和局部常量，以及对应的 `static` 前置声明和必要注释。保留已完成任务及已有宏，可以添加更细的 `//lab5 function2 2411824: ...` 标记。本任务只标记自己实际实现的内容；文件尾共享占位标记可在任务六全部接通后再统一替换。
+
+禁止修改 `setup_pgdir()`、`put_pgdir()`、`do_fork()`、`copy_mm()`、`put_mm()`、A 的退出实现、`pmm.c`、`vmm.c`、结构体和公开头文件；禁止改写已有 COW 实现、页表接口、测试和构建脚本。不得把缺失的 ELF 类型或宏错误地当作工程已有定义。
+
+**输出要求**：直接写入完整实现，完整保留失败回滚。`validate_icode()` 必须能供下一任务的 `do_execve()` 在释放旧地址空间前调用；`load_icode()` 必须符合下面的成功提交和失败不提交约定。最后仅说明新增函数及实际验证结果。
+
+[RELY]
+
+`code/libs/elf.h` 已提供 ELF64 布局：
+
+```c
+struct elfhdr {
+    uint32_t e_magic;
+    uint8_t e_elf[12];
+    uint16_t e_type, e_machine;
+    uint32_t e_version;
+    uint64_t e_entry, e_phoff, e_shoff;
+    uint32_t e_flags;
+    uint16_t e_ehsize, e_phentsize, e_phnum;
+    uint16_t e_shentsize, e_shnum, e_shstrndx;
+};
+
+struct proghdr {
+    uint32_t p_type, p_flags;
+    uint64_t p_offset, p_va, p_pa, p_filesz, p_memsz, p_align;
+};
+
+#define ELF_MAGIC   0x464C457FU
+#define ELF_PT_LOAD 1
+#define ELF_PF_X    1
+#define ELF_PF_W    2
+#define ELF_PF_R    4
+```
+
+`e_elf[0]` 对应 ELF 文件标识的 class 字节，`e_elf[1]` 对应 data 字节，`e_elf[2]` 对应标识版本字节。工程没有定义 `ELFCLASS64`、`ELFDATA2LSB`、`EM_RISCV`；如需使用这些名称，在当前 C 文件内定义具有明确含义的局部常量，对应值分别为 `2`、`1`、`243`，不要引用不存在的宏。
+
+`code/tools/user.ld` 指定 RISC-V、入口 `_start`，代码从 `0x800020` 附近链接；必须使用 ELF 的 `e_entry`，不能硬编码成 `UTEXT`。当前用户入口直接调用 `umain()`，没有要求构造 argc/argv。
+
+可使用的真实接口：
+
+```c
+// proc.c 中已经存在的 static 函数
+static int setup_pgdir(struct mm_struct *mm);
+static void put_pgdir(struct mm_struct *mm);
+
+// vmm.h
+struct mm_struct *mm_create(void);
+int mm_map(struct mm_struct *mm, uintptr_t addr, size_t len,
+           uint32_t vm_flags, struct vma_struct **vma_store);
+void exit_mmap(struct mm_struct *mm);
+void mm_destroy(struct mm_struct *mm);
+// mm_count()/mm_count_inc()/mm_count_dec() 为现有内联函数。
+
+// pmm.h
+struct Page *pgdir_alloc_page(pde_t *pgdir, uintptr_t la, uint32_t perm);
+struct Page *get_page(pde_t *pgdir, uintptr_t la, pte_t **ptep_store);
+int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm);
+// page2kva()、PADDR()、flush_tlb() 均已存在。
+```
+
+真实状态约定：
+
+- `mm_create()` 返回的 `mm_count == 0`、`pgdir == NULL`；
+- `setup_pgdir()` 分配页表根并复制 `boot_pgdir_va`，使新地址空间保留内核映射；
+- `mm->pgdir` 是内核虚拟地址，`current->pgdir` 是物理地址；
+- `exit_mmap()`、`mm_destroy()` 要求 `mm_count == 0`；
+- `mm_destroy()` 只释放 VMA 和 mm，不能代替用户页、各级页表和页表根的回收；
+- `pgdir_alloc_page()` 分配并插入一个页，但不清零页内容；
+- `page_insert()` 负责映射引用计数和 TLB 同步，不自动补齐全部 `A/D` 权限状态；
+- 页权限使用现有 `PTE_U/R/W/X/A/D/V`，RISC-V 的 `W=1` 必须同时有 `R=1`；
+- `lsatp()` 接收页表根物理地址，写 `satp` 后还应调用 `flush_tlb()`。
+
+真实用户栈布局：
+
+```c
+#define USERBASE 0x00200000
+#define USERTOP 0x80000000
+#define USTACKTOP USERTOP
+#define USTACKPAGE 256
+#define USTACKSIZE (USTACKPAGE * PGSIZE)
+```
+
+`VM_READ/WRITE/EXEC/STACK` 由 `vmm.h` 提供。`user_mem_check()` 拒绝写入带 `VM_STACK` 的 VMA 的最低一页；本文将其作为不可访问的栈保护页。当前异常分发没有为普通用户匿名缺页分配页面的路径，因此不能只建立 VMA 后等待第一次访问时自动分配。
+
+`bool` 在 `defs.h` 中是整数 typedef，工程未提供 `true/false` 常量，使用 `0/1`。
+
+[GUARANTEE]
+
+必须实现：
+
+```c
+static int validate_icode(const unsigned char *binary, size_t size);
+static int load_icode(unsigned char *binary, size_t size);
+```
+
+可新增仅供当前文件使用的校验、页装载和清理辅助函数，不新增公开接口。必须覆盖 ELF 格式校验、算术溢出校验、段区间校验、逐页复制、BSS 清零、段权限、用户栈、trapframe、页表切换和全部资源失败路径。
+
+本任务不实现旧地址空间释放，不支持动态链接、文件系统装载、ASLR 或 argv；旧 mm 的处理由下一任务 `do_execve()` 完成。
+
+[SPECIFICATION]
+
+#### validate_icode 函数
+
+**Pre-Condition**：
+
+- `binary` 来自内核可信且稳定的缓冲区，或为 `NULL`；
+- 非空时 `[binary, binary + size)` 的可读性已由调用者保证；
+- 本函数仍需处理空指针、短文件及所有内部偏移非法情况。
+
+**Post-Condition**：
+
+- 合法时返回 `0`；非法时返回 `-E_INVAL_ELF`；
+- 不分配 mm、VMA、用户页，不改变当前进程、trapframe、页表或引用计数。
+
+**Case 1：合法的当前工程用户 ELF**：
+
+- 文件至少包含完整 `elfhdr`，magic、64 位、little-endian、版本和 RISC-V machine 正确；
+- 要求可执行文件类型，ELF 头长度和 program header 项长度匹配本工程定义；
+- 完整 program header 表位于 `size` 内，至少存在一个非空可装载段；
+- 每个可装载段满足 `p_filesz <= p_memsz`；
+- `p_offset` 和 `p_filesz` 指定的文件区间合法；
+- 非空内存区间及其向页边界取整后的区间均位于 `[USERBASE, USERTOP)` 的合法用户范围；
+- 段不得侵入整个保留的用户栈范围 `[USTACKTOP - USTACKSIZE, USTACKTOP)`；
+- `e_entry` 必须落入某个带执行权限的可装载段的实际内存字节区间，不能只落在其页对齐填充区。
+
+**Case 2：整数溢出、截断或表项越界**：
+
+- 对 `e_phoff + e_phnum * e_phentsize`、`p_offset + p_filesz`、`p_va + p_memsz` 和页对齐计算逐项防溢出；
+- 使用先比较再减法、先检查乘法上界等方式，不能先溢出再比较；
+- 未确认区间有效前不得读取 program header 或段内容；
+- 缓冲区和表项可能未对齐，必要时先 `memcpy` 到局部结构体再解析，不能依赖非法对齐访问。
+
+**Case 3：空段、非 LOAD 段与对齐约束**：
+
+- 非 `ELF_PT_LOAD` 的段不装入，但 program header 表本身仍必须合法；
+- `p_memsz == 0` 时仅在 `p_filesz == 0` 时跳过，不对零长段调用 `mm_map()`；
+- 对有实际装载内容的段，若 `p_align > 1`，要求其为 2 的幂，并满足 ELF 对文件偏移和虚拟地址的同余要求；
+- 不要求段起始地址等于页边界，必须接受本工程实际的非页对齐入口。
+
+**Case 4：段重叠或权限不可用**：
+
+- 当前任务采用每段独立 VMA；若两个非空 LOAD 段的页对齐区间重叠，明确返回 `-E_INVAL_ELF`，不通过断言崩溃；
+- 不支持的共享边界页 ELF 按上述规则拒绝，不得悄悄覆盖前一段；
+- 非空 LOAD 段不能产生没有 `R/W/X` 的无效叶项；`W` 段的最终页权限须同时包含 `R`。
+
+**Requirements**：
+
+- 校验规则必须集中复用，使 `do_execve()` 的预检查与真正装载使用同一规则；
+- 不引用工程中不存在的 ELF 结构字段；
+- 不用 `assert()` 代替对不可信 ELF 的错误返回。
+
+#### load_icode 函数
+
+**Pre-Condition**：
+
+- `current`、`current->tf` 有效，`current->mm == NULL`；
+- 当前使用内核页表，`current->pgdir == boot_pgdir_pa`；
+- `binary` 是稳定、可由内核读取的完整 ELF 输入，在函数返回前不会被释放。
+
+**Post-Condition**：
+
+- 成功返回 `0`，当前进程拥有引用计数为 `1` 的新 mm、用户页表和用户 trapframe；
+- 失败返回负错误码，释放本函数所有已申请资源，仍保持 `current->mm == NULL`，不留下半提交的新现场。
+
+**Case 1：校验失败**：
+
+- 首先调用 `validate_icode()`，失败直接返回其错误；
+- 不分配或提交用户地址空间。
+
+**Case 2：建立地址空间和装入 LOAD 段**：
+
+- `mm_create()` 后调用 `setup_pgdir()`；
+- 对每个非空 LOAD 段，先建立正确的 VMA，再逐页分配和映射；
+- ELF 的 `R/W/X` 转换为 VMA 标志及 PTE 权限，用户叶项必须有 `PTE_U`；可写页同时有 `PTE_R`；
+- 对新分配的整页先清零，再复制该页与 `[p_va, p_va + p_filesz)` 的交集；
+- `[p_va + p_filesz, p_va + p_memsz)` 包括同一页的尾部和后续整页，全部保持为零；
+- `p_filesz == 0 && p_memsz > 0` 时只建立清零的内存，不读取文件数据；
+- 页面填充通过 `page2kva()` 访问，不依赖尚未切入的新用户页表；
+- 设置合理的 `PTE_A`，对可写页设置 `PTE_D`，避免把 A/D 初始状态问题错误交给当前不具备的通用用户缺页处理；
+- 不给代码页无条件增加写权限，不给数据和栈无条件增加执行权限，不设置 `PTE_COW`。
+
+**Case 3：建立用户栈**：
+
+- VMA 覆盖 `[USTACKTOP - USTACKSIZE, USTACKTOP)`，带 `VM_READ | VM_WRITE | VM_STACK`；
+- 最低一页作为保护页，不建立有效用户叶映射；
+- 其余 `USTACKPAGE - 1` 个可用栈页全部预先分配并清零，权限为用户可读写、不可执行；
+- 用户初始 `sp = USTACKTOP`，符合 16 字节对齐；不把内核栈地址作为用户栈地址。
+
+**Case 4：构造现场并提交**：
+
+- 在提交前准备好新的 trapframe 内容，不提前覆盖失败时仍需保留的原帧；
+- 新帧的通用寄存器、`tval`、`cause` 清零，`epc = e_entry`，`gpr.sp = USTACKTOP`；
+- 以适当的现有 `sstatus` 为基础清除 `SSTATUS_SPP`、`SSTATUS_SIE`，设置 `SSTATUS_SPIE`，保留内核后续访问用户内存所需的 `SSTATUS_SUM`；
+- 最后再增加新 mm 的进程引用，使 `mm_count == 1`，并设置 `current->mm`、`current->pgdir = PADDR(mm->pgdir)`；
+- 在合适的关中断临界区内协调 `current` 的 mm/pgdir、实际 `satp` 以及最终 trapframe 的提交；
+- 使用 `lsatp(current->pgdir)` 和 `flush_tlb()`，并在执行新装入的代码前完成必要的指令缓存同步，可在当前文件中使用带 memory clobber 的 `fence.i`；
+- 返回 `0`，实际 `sret` 由调用链的统一返回路径执行。
+
+**Case 5：任一资源分配或映射失败**：
+
+- 返回 `-E_NO_MEM` 或底层准确的负错误码；
+- 新 mm 未提交给进程，其引用计数保持为零；
+- 对已建立页表的 mm，按 `exit_mmap(mm) → put_pgdir(mm) → mm_destroy(mm)` 的顺序回收；
+- 若页表根尚未建立，只销毁已申请的 mm；
+- 已插入页表的页由映射回收路径释放；分配但尚未成功插入的页单独释放，不能重复释放；
+- 不释放调用者拥有的 ELF 输入缓冲区。
+
+**Requirements**：
+
+- 错误路径必须覆盖 mm、页表根、VMA、用户数据页和中间页表资源；
+- 所有页都在对应 VMA 已建立后分配，以便现有 `exit_mmap()` 能找到其区间；
+- 不使用 `lcr3`、`current->cr3` 等其他架构接口，不把虚拟地址传入 `lsatp()`；
+- 遇到现有跨模块页表回收实现的问题时，不得擅自修改 A/C 的代码或伪造内存通过信息，应准确指出实际依赖；
+- 不在本函数调用 `schedule()`、`do_exit()` 或 `forkrets()`。
+
+---
+
+### 任务四：exec 地址空间替换与首次进入用户态
+
+[PROMPT]:
+
+**任务**：在 `code/kern/process/proc.c` 的模块二区域实现：
+
+```c
+int do_execve(const char *name, size_t len,
+              unsigned char *binary, size_t size);
+static int kernel_execve(const char *name,
+                         unsigned char *binary, size_t size);
+```
+
+`do_execve()` 同时支持用户进程通过 `sys_exec()` 替换程序、以及没有用户 mm 的过渡内核线程装入首个用户程序。先把仍依赖旧地址空间的输入保存到内核，再切离旧页表并按引用计数释放旧 mm，最后调用任务三的 `load_icode()`。
+
+`kernel_execve()` 是首次进入用户态的桥梁：成功装载后必须调用现有 `forkrets(current->tf)` 进入 `__trapret → sret`，不能仅调用 `do_execve()` 后返回普通 C 调用链。用户进程的 exec 则沿已有系统调用异常返回，不另造第二条陷入路径。
+
+**操作要求**：你必须在项目中修改实际文件，而不是仅展示代码。
+
+仅允许在 `code/kern/process/proc.c` 中新增上述两个函数、它们需要的 `static` 辅助函数和必要的前置声明、模块二注释；允许调用任务三已实现的 `validate_icode()`、`load_icode()`，不改其已约定的接口与语义。
+
+禁止修改系统调用号、`syscall()`、`sys_exec()`、`exception_handler()`、`trap()`、A 的退出实现、C 的 fork/COW 实现、页表基础接口、`proc.h` 的公开签名、测试和构建文件。不要用 S 态 `ecall`、`ebreak` 或直接跳 ELF 入口绕过 `forkrets()`。
+
+保留 `KERNEL_EXECVE`、`KERNEL_EXECVE2`、`__KERNEL_EXECVE` 的现有符号约定与输出，不重复定义宏。在实际新增实现处添加 `//lab5 function2 2411824: ...` 标记。
+
+**输出要求**：直接写入完整实现，包括输入暂存、引用计数配对、失败资源回收和成功返回路径。最后仅简要列出实现函数及实际验证结果，不生成报告或提交。
+
+[RELY]
+
+真实公开签名位于 `code/kern/process/proc.h`：
+
+```c
+int do_execve(const char *name, size_t len,
+              unsigned char *binary, size_t size);
+```
+
+用户 exec ABI 已由 A 实现：`a0` 为系统调用号，`a1..a4` 分别为 `name/len/binary/size`。`sys_exec()` 先检查用户缓冲区的 VMA 可读性，然后按上述四参数调用 `do_execve()`。这些检查不代替 ELF 校验，也不能保证释放旧 mm 后原指针仍有效。
+
+用户态 `ecall` 的 `epc` 已在 `exception_handler()` 中加 4。当前 `syscall()` 会在处理函数返回后将结果写入它最初取得的 trapframe 的 `a0`；因此用户 exec 应更新现有 `current->tf` 所指向的帧，而不是替换成另一块不会被异常返回使用的局部帧。
+
+已有接口及本模块前置任务接口：
+
+```c
+static int validate_icode(const unsigned char *binary, size_t size);
+static int load_icode(unsigned char *binary, size_t size);
+static void put_pgdir(struct mm_struct *mm);
+void forkrets(struct trapframe *tf);
+
+// vmm.h
+bool user_mem_check(struct mm_struct *mm, uintptr_t start,
+                    size_t len, bool write);
+bool copy_from_user(struct mm_struct *mm, void *dst,
+                     const void *src, size_t len, bool writable);
+void exit_mmap(struct mm_struct *mm);
+void mm_destroy(struct mm_struct *mm);
+
+// pmm.h
+struct Page *alloc_pages(size_t n);
+void free_pages(struct Page *base, size_t n);
+pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create);
+```
+
+`copy_from_user()` 只是进行 `user_mem_check()` 后 `memcpy()`，不是具有任意缺页恢复能力的安全探测器；检查不可信输入时，应同时核对涉及的用户叶映射有效、具有 `PTE_U` 和读取权限。
+
+`proc.c` 还提供 `set_proc_name()`，它固定读取 `PROC_NAME_LEN` 字节，因此必须传入至少 `PROC_NAME_LEN + 1` 字节、已补零的内核名称缓冲区，不能把长度很短的用户字符串直接传进去。
+
+真实旧 mm 所有权约定与 A 的 `do_exit()` 一致：切换到 `boot_pgdir_pa` 并刷新 TLB，解除当前进程的 mm 引用，只有 `mm_count_dec(oldmm) == 0` 才依次调用 `exit_mmap()`、`put_pgdir()`、`mm_destroy()`。其他进程持有的共享 mm 不能销毁。COW 物理页引用由页映射回收路径维护，不由 exec 手工逐页减引用。
+
+注意当前 `kmalloc.c` 的大块 `find_order()` 不能被假定为对任意请求长度向上取整。本文明确要求 ELF 临时镜像采用 `alloc_pages()` 分配足量连续页，并用相同页数 `free_pages()` 释放，避免直接 `kmalloc(size)` 后复制非 2 的幂大小 ELF 时越界。不修改该分配器。
+
+`kernel_execve()` 由 `user_main()` 这样的过渡内核线程调用，要求 `current->mm == NULL`。任务一在其内核栈顶预留了 `current->tf`；线程开始时运行栈位于该预留帧下方，可使用该帧准备首次返回现场。
+
+[GUARANTEE]
+
+必须实现并保留真实签名：
+
+```c
+int do_execve(const char *name, size_t len,
+              unsigned char *binary, size_t size);
+static int kernel_execve(const char *name,
+                         unsigned char *binary, size_t size);
+```
+
+允许新增当前 C 文件内的 `static` 输入检查、临时镜像分配和释放辅助函数。不得新增跨文件接口，不把内核 ELF 指针伪装成用户参数，也不要求 A 放宽 `sys_exec()` 的用户指针检查。
+
+统一失败策略：旧 mm 尚未释放时的输入/校验/暂存失败应返回错误并保留原程序；旧 mm 已经释放后的装载失败必须清理临时资源并终止当前普通进程，不能返回到已经消失的旧用户程序。
+
+[SPECIFICATION]
+
+#### do_execve 函数
+
+**Pre-Condition**：
+
+- `current` 和 `current->tf` 有效；
+- 用户调用时 `current->mm != NULL`，参数来自该进程用户地址空间；
+- 内核首次加载时 `current->mm == NULL`，参数必须属于可读的内核地址范围；
+- `len` 为显式名称长度，不保证用户字符串以 NUL 结尾。
+
+**Post-Condition**：
+
+- 成功返回 `0`，现有 trapframe 已变为新用户程序现场，进程名称更新；
+- 在破坏旧地址空间前失败，返回负错误码，原 mm、trapframe 和名称保留；
+- 在破坏旧地址空间后失败，清理后进入 `do_exit(error)`，不恢复执行旧程序。
+
+**Case 1：参数不合法或暂存失败**：
+
+- 空名称、零名称长度、空 ELF、零 ELF 长度、区间溢出等返回 `-E_INVAL`；ELF 格式错误返回 `-E_INVAL_ELF`；临时页分配失败返回 `-E_NO_MEM`；
+- 根据 `current->mm` 区分用户范围与可信内核范围，禁止用户指针指向内核高地址；
+- 对用户指针重新检查可读区间和所有涉及的有效用户页映射；COW 只读页是允许读取的输入，不得为读取而私有化；
+- 名称缓冲区使用 `char local_name[PROC_NAME_LEN + 1]` 或等价有界存储，先全部清零，再最多复制 `PROC_NAME_LEN` 字节，明确采用超长名称截断规则；
+- 使用 `len` 作为边界，不对用户名称调用无界 `strlen()`；
+- 失败时释放已取得的临时镜像页，不切换页表、不减少旧 mm 引用、不修改进程名和返回现场。
+
+**Case 2：旧 mm 存在的用户 exec**：
+
+- 在旧地址空间仍存在且当前页表仍能访问它时，完成名称保存和完整 ELF 文件的内核暂存；
+- 临时页数必须覆盖 `size`，计算向上取整前检查溢出及可分配范围，并记录实际分配页数；
+- 不把 ELF 临时镜像分配在有限的内核栈上，不按段的 `p_memsz` 复制文件；
+- 使用临时镜像调用 `validate_icode()`，校验成功后才允许开始旧地址空间替换；
+- 若需使用 `lock_mm(oldmm)` 保护检查与复制，必须在释放或销毁 oldmm 之前解锁，不能释放锁对象后再解锁。
+
+**Case 3：切离旧页表并按引用回收**：
+
+- 在适当临界区协调 `current->pgdir = boot_pgdir_pa`、`lsatp(boot_pgdir_pa)`、`flush_tlb()` 和 `current->mm = NULL`；
+- 确认不再使用旧页表后减少旧 mm 的进程引用；
+- 引用仍大于零时保留整个旧 mm；引用为零时按规定顺序释放；
+- 此后只使用内核名称和内核镜像，不再解引用任何旧用户指针；
+- 不清零其他进程仍共享的 COW 页，不手工破坏 `Page.ref` 或 `PTE_COW`。
+
+**Case 4：无旧 mm 的首次加载**：
+
+- 检查内核输入及 ELF 格式；镜像本来就是稳定的内核嵌入数据，可以直接作为 `load_icode()` 输入，无须再复制整份文件；
+- 不对 NULL mm 减引用或调用地址空间释放接口；
+- 保持内核页表上下文，调用 `load_icode()` 建立首个用户 mm。
+
+**Case 5：新程序装载成功**：
+
+- `load_icode()` 返回 `0` 后，用补零的本地名称更新进程名；
+- 释放仅用于本次输入暂存的连续页；
+- 不再次分配 PID、重建 PCB、重新挂进程链表或调用 `copy_thread()`；
+- 不推进新入口 `epc`，不把它重新设成旧 `ecall` 的下一条指令；
+- 返回 `0`。用户 exec 由已有异常路径返回，首次启动由下面的 `kernel_execve()` 进入统一返回路径。
+
+**Case 6：释放旧 mm 后新程序装载失败**：
+
+- `load_icode()` 已负责清理其未提交的新 mm；本函数负责释放自己的临时镜像；
+- 使用实际负错误码调用 `do_exit()`，不返回到旧用户现场；
+- 无旧 mm 的首次加载失败可以把错误返回给 `kernel_execve()`，由 `user_main()` 走普通线程退出路径；
+- 不用返回成功、跳过加载或重用已释放页表来兜底。
+
+**Requirements**：
+
+- 所有临时资源明确归属，成功、早期失败、破坏性阶段失败三条路径各释放一次；
+- 名称更新放在成功装载之后；
+- 不在已经销毁旧 mm 后调用 `user_mem_check(oldmm, ...)`、`unlock_mm(oldmm)` 或读取原始用户缓冲区；
+- 页表切换始终使用物理地址，并配套 TLB 刷新。
+
+#### kernel_execve 函数
+
+**Pre-Condition**：
+
+- 当前是有效的过渡内核线程，`current->mm == NULL`；
+- 内核栈和栈顶预留的 `current->tf` 有效；
+- 名称是可信的内核字符串，ELF 来自现有嵌入镜像符号。
+
+**Post-Condition**：
+
+- 失败返回负错误码；
+- 成功后不返回 `user_main()` 的普通调用现场，通过 `sret` 开始新用户程序。
+
+**Case 1：加载失败**：
+
+- 以有界方式取得内核名称长度，调用 `do_execve(name, len, binary, size)`；
+- 若返回负值，将错误原样返回，保留可供线程退出使用的内核执行环境。
+
+**Case 2：加载成功**：
+
+- 确认 `current->tf` 是当前内核栈中已保留的真实帧；
+- 完成调用栈上最后的清理后，在关中断状态下调用 `forkrets(current->tf)`；
+- 不在仍需使用的活动 C 栈帧上方随意构造会覆盖返回地址的 trapframe，不使用函数返回后失效的局部帧；
+- `forkrets()` 成功路径不应返回，若意外返回，进入明确的 `panic()` 诊断，不假装执行成功。
+
+**Requirements**：
+
+- 只复用现有 `forkrets → __trapret → RESTORE_ALL → sret`；
+- 调用 `do_execve()` 时不提前永久关闭普通内核执行所需的中断；实际跳入现场恢复前必须关中断，防止 `sscratch` 与栈状态切换期间再次陷入；
+- 不把 `kernel_execve()` 标成整个函数 `noreturn`，因为失败路径仍需返回错误；
+- 不修改 `kernel_thread_entry`、系统调用分发和异常处理来配合首次启动。
+
+---
+
+### 任务五：wait 阻塞、退出码写回与僵尸回收
+
+[PROMPT]:
+
+**任务**：在 `code/kern/process/proc.c` 的模块二区域实现：
+
+```c
+int do_wait(int pid, int *code_store);
+```
+
+使父进程能够等待指定子进程或任意子进程，在子进程退出后取得退出码，摘除其登记并最终释放 PCB 和内核栈。没有目标子进程时返回错误；目标尚未退出时进入可被 kill 中断的睡眠；唤醒后重新扫描，不能把一次唤醒当作已经回收成功。
+
+`do_exit()` 和 `do_wait()` 的职责必须配对：A 的退出实现已释放退出进程持有的用户 mm 引用并留下僵尸 PCB，B 的 wait 只完成最后的登记、内核栈和 PCB 回收。退出码写回必须仍遵守用户写权限和 COW 隔离。
+
+**操作要求**：你必须在项目中修改实际文件，而不是仅展示代码。
+
+仅允许在 `code/kern/process/proc.c` 新增 `do_wait()`、其 `static` 退出码地址检查/写回辅助函数和必要注释。允许调用已有 `unhash_proc()`、`remove_links()`、`put_kstack()`，不得修改它们的实现。新增实现使用 `//lab5 function2 2411824: ...` 标记。
+
+禁止修改 A 的 `do_exit()`、`do_kill()`、`sys_wait()`、调度器、C 的进程登记和 COW 实现、进程结构、测试和构建文件。不改变当前工程 `pid == 0` 的“等待任意子进程”语义，不套用 Linux 的 `pid == -1` 约定。
+
+**输出要求**：直接写入完整等待循环、COW 兼容写回和回收实现。保留错误场景下可被之后重新等待的僵尸进程。最后仅简要列出修改函数及实际验证结果，不生成其他文档。
+
+[RELY]
+
+`proc.h` 中存在：
+
+```c
+int do_wait(int pid, int *code_store);
+struct proc_struct *find_proc(int pid);
+int do_exit(int error_code);
+
+#define PF_EXITING      0x00000001
+#define WT_INTERRUPTED 0x80000000
+#define WT_CHILD       (0x00000001 | WT_INTERRUPTED)
+```
+
+使用现有 `PROC_SLEEPING`、`PROC_RUNNABLE`、`PROC_ZOMBIE` 状态。PCB 的亲属字段为 `parent/cptr/yptr/optr`，退出码为 `int exit_code`，等待状态为 `uint32_t wait_state`。
+
+`proc.c` 已有可调用的文件内部函数：
+
+```c
+static void unhash_proc(struct proc_struct *proc);
+static void remove_links(struct proc_struct *proc);
+static void put_kstack(struct proc_struct *proc);
+```
+
+- `remove_links()` 已负责从 `proc_list` 摘除节点、修复父子兄弟链并减少 `nr_process`，不得重复减计数；
+- `unhash_proc()` 只摘除 PID 哈希节点；
+- `put_kstack()` 只释放进程内核栈，不释放 PCB；PCB 最后 `kfree()`；
+- `schedule()`、`wakeup_proc()` 位于 `sched.h`，`wakeup_proc()` 设置就绪并清零 `wait_state`；
+- 中断临界区使用 `local_intr_save(flag)`、`local_intr_restore(flag)`，必须恢复原中断状态。
+
+A 的 `do_exit()` 已实现：
+
+1. 切离旧页表，减少 mm 引用，归零时释放用户地址空间；
+2. 写入 `exit_code` 并设置 `PROC_ZOMBIE`；
+3. 唤醒正在以 `WT_CHILD` 睡眠的父进程；
+4. 将子进程托管给 `initproc`；
+5. 调用 `schedule()` 后不再正常运行。
+
+A 的 `do_kill()` 通过 `PF_EXITING` 标记退出意图，并唤醒具有 `WT_INTERRUPTED` 的睡眠进程。`trap()` 只在合适的用户返回路径检查退出标记，因此 `do_wait()` 自己也必须在被唤醒后检查该标记，不能继续睡眠。
+
+写回接口：
+
+```c
+bool user_mem_check(struct mm_struct *mm, uintptr_t start,
+                    size_t len, bool write);
+bool copy_to_user(struct mm_struct *mm, void *dst,
+                  const void *src, size_t len);
+int do_cow_pgfault(struct mm_struct *mm, uintptr_t addr);
+pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create);
+```
+
+`copy_to_user()` 只检查 VMA 并 `memcpy()`，不会主动返回所有潜在页错误；S 态写 COW 的异常路径虽然已接通，但内存不足时不能保证普通 memcpy 返回可处理错误。本文要求写回前在本模块主动检查页映射并对必要的 COW 页调用现有 `do_cow_pgfault()`，随后使用原用户虚拟地址写回；不通过 `page2kva()` 直接改共享物理页。
+
+当前 `user_mem_check(NULL, ...)` 只认可内核地址范围，可用于无用户 mm 的内核调用者；本模块内核启动链正常使用 `code_store == NULL`。
+
+现有用户库 `wait()` 调用 `sys_wait(0, NULL)`；`tools/test_lab5.c` 明确要求 `do_wait(-1, NULL) == -E_BAD_PROC`；`user/badarg.c` 要求非法退出码指针失败后，仍能用正确指针成功等待同一子进程。
+
+[GUARANTEE]
+
+必须实现：
+
+```c
+int do_wait(int pid, int *code_store);
+```
+
+允许新增仅在 `proc.c` 使用的 `static` 写回辅助函数。必须覆盖指定/任意子进程、无子进程、睡眠重试、kill 中断、退出码可选、非法指针、跨页写回、COW 私有化失败和僵尸最终回收。
+
+成功返回值为 `0`，不是被回收的 PID；无匹配子进程返回 `-E_BAD_PROC`；输出地址非法返回 `-E_INVAL`；写回所需 COW 分配失败返回 `-E_NO_MEM`。除成功回收外，不移除目标子进程、不释放其 PCB 和内核栈。
+
+[SPECIFICATION]
+
+#### do_wait 函数
+
+**Pre-Condition**：
+
+- `current` 有效，进程登记和亲属链符合当前框架约定；
+- 调用者是具有独立 PCB 的进程或 init 内核线程；
+- 退出子进程的 mm 资源已由 `do_exit()` 处理。
+
+**Post-Condition**：
+
+- 成功回收一个匹配的僵尸子进程，按需写回退出码，返回 `0`；
+- 没有匹配子进程或参数错误时返回负值；
+- 有匹配子进程但尚未退出时睡眠，唤醒后重查；
+- 当前进程被要求退出时进入退出流程，不错误返回成功。
+
+**Case 1：PID 不合法或指定对象不是子进程**：
+
+- `pid < 0` 时直接返回 `-E_BAD_PROC`，不将 `-1` 当作等待任意子进程；
+- `pid > 0` 时必须确认 `find_proc(pid)` 非空且 `proc->parent == current`；
+- PID 不存在、指向自身或其他进程、不是直接子进程时返回 `-E_BAD_PROC`；
+- 不读取其退出码、不修改它的链表和资源。
+
+**Case 2：`pid == 0`，等待任意直接子进程**：
+
+- 沿 `current->cptr` 和 `optr` 遍历；
+- 找到任一 `PROC_ZOMBIE` 即可选择回收；
+- 没有任何子进程时返回 `-E_BAD_PROC`；
+- 有子进程但都未退出时进入睡眠，不忙等、不提前返回成功。
+
+**Case 3：目标子进程仍未退出**：
+
+- 在关中断临界区内完成“扫描确认没有可回收目标”和“把 current 设置为 `PROC_SLEEPING`、`wait_state = WT_CHILD`”；
+- 协调 `schedule()` 和恢复中断的顺序，确保子进程退出不会落入扫描与睡眠之间形成丢失唤醒；
+- 不持有可能被其他路径等待的 mm 锁跨越调度；
+- 恢复运行后重新检查 `PF_EXITING`，再重新扫描；不能沿用调度前的子进程查找结论。
+
+**Case 4：等待被 kill 中断**：
+
+- 若当前进程已带 `PF_EXITING`，特别是在阻塞唤醒后，应清理本函数局部状态、恢复必要中断状态后调用 `do_exit(-E_KILLED)`；
+- 不再次睡眠，不把 wakeup 当作子进程退出，不返回伪造的退出码；
+- 目标子进程随后按 A 的孤儿托管逻辑交由 init 处理。
+
+**Case 5：找到僵尸，`code_store == NULL`**：
+
+- 不做输出地址检查或解引用，直接进入最终回收阶段；
+- 不因为当前进程没有用户 mm 而拒绝 init 的合法等待。
+
+**Case 6：找到僵尸，需要写回退出码**：
+
+- 在真正写回前重新检查完整的 `sizeof(int)` 区间，不能只依赖可能发生在睡眠前的 `sys_wait()` 检查；
+- 对地址加法溢出、越界、只读 VMA、栈保护页或缺少有效用户叶映射的情况返回 `-E_INVAL`；
+- 用户 mm 非空时，所有涉及页都必须有 `PTE_V | PTE_U`，并具有可写映射或受合法可写 VMA 约束的 `PTE_COW` 映射；
+- 允许 `int` 区间跨越两页，先检查整个区间，不假定输出地址总是页内对齐；
+- 对其中需要私有化的 COW 页逐页调用 `do_cow_pgfault()`，失败时返回准确错误，保留僵尸以供再次等待；
+- COW 私有化完成后使用 `copy_to_user(current->mm, code_store, &exit_code, sizeof(exit_code))` 或同等受检方式写回；
+- 无用户 mm 的内核调用者只允许经 `user_mem_check(NULL, ...)` 验证的内核输出范围，不能接受任意地址；
+- 写回完成前不得摘除子进程、释放其内核栈或 PCB。
+
+**Case 7：完成僵尸回收**：
+
+- 确认所选对象仍是当前进程的僵尸子进程，且不是 idle/init；
+- 在适当关中断临界区调用 `unhash_proc()` 和 `remove_links()`，各调用一次；
+- 之后释放子进程内核栈并 `kfree(proc)`，返回 `0`；
+- 不再次减少已经在 `remove_links()` 内更新的 `nr_process`；
+- 不再次回收其用户 mm、COW 页，不访问已释放的 PCB；
+- 对同一指定 PID 再次等待，应返回 `-E_BAD_PROC`。
+
+**Requirements**：
+
+- 退出码可能是负数，应按 `int` 原值保留；
+- 不把失败的用户写回隐藏成等待成功；
+- 不在可能触发 COW 分配/异常的 memcpy 期间持有整个进程树的长临界区，先保留稳定的僵尸目标，写回后再短暂关中断摘除；
+- 子进程只有自己的父进程负责等待回收，扫描、睡眠、写回和最终摘除需在当前单核调度模型下保持对象有效；
+- 每条可返回路径恢复进入临界区前的中断状态，不无条件打开中断。
+
+---
+
+### 任务六：接通首个用户进程启动与 init 收尾
+
+[PROMPT]:
+
+**任务**：在 `code/kern/process/proc.c` 完成模块二的启动链连接：更新现有 `init_main()`，新增 `user_main()`，使系统沿下面的现有机制真正启动用户程序并等待其结束：
+
+```text
+proc_init
+  → kernel_thread(init_main, ...)
+  → init_main
+  → kernel_thread(user_main, ...)
+  → user_main
+  → KERNEL_EXECVE / KERNEL_EXECVE2
+  → kernel_execve
+  → do_execve
+  → load_icode
+  → forkrets → __trapret → sret
+  → 用户 _start → umain → main
+```
+
+`init_main()` 应作为所有用户进程及被托管孤儿的最终回收者，不再沿 Lab4 的打印后返回路径结束自身。`user_main()` 只承担选择嵌入 ELF 并发起 exec 的过渡工作，成功后其原内核线程执行流被用户程序替换。
+
+**操作要求**：你必须在项目中修改实际文件，而不是仅展示代码。
+
+仅允许修改 `code/kern/process/proc.c` 的 `init_main()`，在模块二区域新增 `user_main()`、需要的 `static` 前置声明和直接相关注释；如选择接入已有内核 monitor，可以为实际调用补充 `<kmonitor.h>` 包含。不得为了整洁重排其他成员实现。
+
+禁止修改 `proc_init()`、`proc_run()`、`cpu_idle()`、调度器、A 的系统调用/退出函数、C 的 fork/COW、用户库、用户测试、Makefile、评分脚本和前序迁移。保留现有 exec 宏，不改变链接符号命名。
+
+在实现完成处使用学号 `2411824` 标记。只有确认文件尾共享的 `lab5 function2 YOUR CODE` 所属模块二内容已经全部实现，才将该共享标记替换为 `lab5 function2 2411824`；其他成员署名不变。
+
+**输出要求**：直接修改真实文件，交付可编译、可链接的模块二启动链。最后仅简要列出修改函数、实际验证结果及仍存在的跨模块代码依赖，不生成报告、截图、问答或 Git 提交。
+
+[RELY]
+
+当前 `proc_init()` 已实现并必须保留：
+
+- 建立 `idleproc`，PID 为 0，使用启动栈，不挂入 `proc_list`；
+- 调用 `kernel_thread(init_main, "Hello world!!", 0)` 创建 PID 为 1 的 init；
+- 设置 `initproc` 指针和名称 `init`；
+- `nr_process` 已包含 idle 与 init。
+
+当前 `init_main()` 仍是打印后返回 `0` 的 Lab4 版本。A 的 `do_exit()` 明确禁止 init/idle 退出，因此必须更换该结束逻辑，否则 `kernel_thread_entry` 会试图令 init 退出并触发 panic。
+
+前置任务提供以下真实接口，尚未执行对应任务时不能假装它们已存在：
+
+```c
+int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags);
+int do_wait(int pid, int *code_store);
+static int kernel_execve(const char *name,
+                         unsigned char *binary, size_t size);
+```
+
+`proc.c` 已定义：
+
+```c
+#define KERNEL_EXECVE(x) /* 使用 _binary_obj___user_##x##_out_start/size */
+#define KERNEL_EXECVE2(x, xstart, xsize) /* 使用调用方指定的符号 */
+```
+
+以上代码块只是宏语义摘要，不能用摘要覆盖真实宏。`__KERNEL_EXECVE` 已输出：
+
+```text
+kernel_execve: pid = ..., name = "...".
+```
+
+现有 `Makefile` 的 `build-%` 传入：
+
+```text
+-DTEST=<程序名>
+-DTESTSTART=_binary_obj___user_<程序名>_out_start
+-DTESTSIZE=_binary_obj___user_<程序名>_out_size
+```
+
+因此有 `TEST` 时应使用 `KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE)`；无 `TEST` 时本文明确使用 `KERNEL_EXECVE(hello)`。镜像的 `_size` 符号值表示字节数，不是要解引用的一块整数内存。
+
+`proc.c` 提供 `proc_list`、`nr_process`、`initproc`、`idleproc`、`find_proc()`、`set_proc_name()`。`sched.h` 提供 `schedule()`；若使用 monitor，真实接口在 `code/kern/debug/kmonitor.h`：
+
+```c
+void kmonitor(struct trapframe *tf);
+```
+
+资源观测接口：
+
+```c
+size_t nr_free_pages(void); // pmm.h
+size_t kallocated(void);    // kmalloc.h
+```
+
+当前 `kallocated()` 最终固定返回 `0`，不能把它当作真实堆占用统计；SLOB 对小对象页存在缓存行为，也不能不分析缓存就认定 `nr_free_pages()` 必须与首次运行用户程序前完全相等。`tools/grade.sh` 会检查 `all user-mode processes have quit.` 和 `init check memory pass.` 等输出，但这些输出必须建立在实际检查之后，不能只为匹配评分打印。
+
+[GUARANTEE]
+
+必须实现或更新：
+
+```c
+static int init_main(void *arg);
+static int user_main(void *arg);
+```
+
+必须连接前置任务的真实实现；允许添加仅在 `proc.c` 使用的 `static` 前置声明，避免 `user_main()` 定义在宏后而 `init_main()` 定义在宏前导致未声明调用。不新增公开头文件接口，不重复创建 init，不改变 PID 分配策略。
+
+模块二最终交付必须同时具备：`alloc_proc()`、`kernel_thread()`、`copy_thread()`、`RESTORE_ALL`、`validate_icode()`、`load_icode()`、`do_execve()`、`kernel_execve()`、`do_wait()`、`user_main()`、`init_main()`。
+
+[SPECIFICATION]
+
+#### user_main 函数
+
+**Pre-Condition**：
+
+- 当前是由 init 新建的过渡内核线程，拥有独立 PCB、内核栈和预留 trapframe；
+- `current->mm == NULL`；
+- 任务二至任务四已实现，目标 ELF 已按既有链接规则嵌入内核镜像。
+
+**Post-Condition**：
+
+- 成功时进入用户态，不返回普通线程调用链；
+- 装载失败时返回准确负错误码，由已有 `kernel_thread_entry → do_exit()` 结束这个普通子线程。
+
+**Case 1：构建参数定义了 TEST**：
+
+- 调用 `KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE)`；
+- 不硬编码目标为 `hello`、`exit` 或其他程序；
+- 保持 `TEST` 的宏展开与字符串化行为，不直接把 `TEST` 错误当作 C 字符串变量。
+
+**Case 2：普通默认构建，没有 TEST**：
+
+- 调用 `KERNEL_EXECVE(hello)`，使用已有的 `user/hello.c` 对应 ELF；
+- 不从文件系统读取、不调用用户态 `exec()` 包装、不手工解引用 `_size` 符号。
+
+**Case 3：exec 失败或意外返回**：
+
+- 负返回值原样作为线程函数返回值；
+- 成功路径理论上不会返回，若返回 `0`，应明确诊断为异常情况，不能继续打印用户程序通过或无限重试掩盖问题。
+
+**Requirements**：
+
+- 不在 user_main 中手工建立页表、用户栈或重复修改 mm 引用；
+- 不直接调用 ELF 入口，必须通过已实现的内核 exec 和 trap 返回链；
+- `arg` 未使用时显式忽略，不把 init 的参数误当 ELF 文件。
+
+#### init_main 函数
+
+**Pre-Condition**：
+
+- `current == initproc`，PID 为 1；
+- idle/init 初始化和进程登记已完成；
+- `kernel_thread()`、`do_wait()` 及其他前置模块二代码已实现。
+
+**Post-Condition**：
+
+- 成功创建一个执行 `user_main()` 的直接子进程；
+- 等待并回收用户进程树及退出后托管来的后代；
+- 所有后代回收后 init 继续停留在合法的内核执行流程中，不返回触发 `do_exit()`。
+
+**Case 1：创建首个过渡子线程**：
+
+- 使用 `kernel_thread(user_main, NULL, 0)`；
+- 检查返回值大于零，失败时给出明确的内核启动失败诊断，不能继续把不存在的进程当作已启动；
+- 使用既有 `find_proc()` 取得创建结果，需要设名时遵守已有接口；
+- 不手工指定 PID 为 2，不重复 hash、挂链或唤醒；正常基线的第二个非 idle 进程自然取得 PID 2。
+
+**Case 2：等待用户进程及托管孤儿**：
+
+- 循环调用 `do_wait(0, NULL)`；每次返回 `0` 只代表回收了一个子进程，应继续等待；
+- 只有返回 `-E_BAD_PROC` 且确实没有任何直接子进程时结束等待循环；
+- 不只等待最初那个 PID，否则可能遗留被托管的孤儿和僵尸；
+- 本次使用 `code_store == NULL`，不假造用户 mm 或用户输出缓冲区；
+- 其他错误必须按真实原因诊断，不直接当作所有用户进程已退出。
+
+**Case 3：用户进程树回收完成**：
+
+- 确认 `current == initproc`、`initproc->mm == NULL`、`initproc->cptr == NULL`；
+- 确认 `nr_process == 2`，`proc_list` 中仅剩 init，idle 仍按既有设计不挂入该链表；
+- 检查 init 的亲属链、非等待状态及用户进程资源所有权一致性；
+- 实际满足全部用户进程结束条件后，输出 `all user-mode processes have quit.`；
+- 资源检查通过后才输出 `init check memory pass.`；不能仅凭 `kallocated() == 0` 或无条件打印来证明内存已回收；
+- 如物理页守恒检查受到已有跨模块回收错误或 SLOB 缓存影响，应保留真实结果并准确指出依赖，不修改他人代码、不删除检查、不伪造通过。
+
+**Case 4：init 后续驻留**：
+
+- 选择明确的驻留方式，本文要求在完成检查后进入现有 `kmonitor(NULL)`；如该函数意外返回，则循环 `schedule()`，确保 `init_main()` 不返回；
+- 为该真实调用补充 `<kmonitor.h>`，不复制 monitor 实现；
+- 保留中断和现有调度机制，不用全局关中断死循环阻止系统继续运行。
+
+**Requirements**：
+
+- 所有需要在函数定义前使用的 `static` 函数都有正确前置声明；
+- 不改动其他任务已有的用户页表、COW、系统调用和退出语义；
+- 最终应能完成默认 hello、按 TEST 选择的 testbss、exit、badarg、waitkill 及现有 fork/COW 用例所依赖的模块二路径；测试程序和评分输出不能通过修改测试本身获得；
+- 单个对象编译成功只证明编译通过，不能报告为首个用户程序和整个模块二已经运行验证成功。
