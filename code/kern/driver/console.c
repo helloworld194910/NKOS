@@ -34,6 +34,5 @@ int cons_getc(void) {
         c = sbi_console_getchar();
     }
     local_intr_restore(intr_flag);
-    // SBI 在没有输入时返回 -1，控制台接口约定使用 0 表示暂时无字符。
-    return c < 0 ? 0 : c;
+    return c;
 }
