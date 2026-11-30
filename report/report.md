@@ -609,7 +609,6 @@ Requirements：不硬编码 PID、不重复创建 init；资源检查真实通�
 
 常用操作系统通常在 exec 时从文件系统找到可执行文件，建立文件支持的映射，并在缺页时按需调入所需页面，还可能处理共享库和动态链接。本实验没有完整的文件系统加载和普通匿名缺页分配路径，选择把程序预先嵌入镜像、执行时直接复制，可以把观察重点放在 ELF、地址空间、特权级和进程管理上。代价是所有嵌入 ELF 都占用内核镜像空间，程序集合也随镜像固定。
 
-【此处应放置截图：执行 `make -C code`、`riscv64-unknown-elf-readelf -h -l code/obj/__user_hello.out` 和 `riscv64-unknown-elf-nm code/bin/kernel | rg '_binary_obj___user_hello_out_(start|size)'`，截取 ELF64/RISC-V、入口 `0x800020`、LOAD 段及两个嵌入符号。】
 
 ### 功能模块三：复制用户进程
 
@@ -1269,7 +1268,6 @@ make -B -j1 -C code \
 
 终端输出包含 6 条对应的 `+ cc` 记录，命令成功返回。
 
-【此处应放置截图：执行本节第二条 `make -B -j1 -C code` 完整命令，截取 6 条 `+ cc` 和返回终端的输出。】
 
 ### 5.2 独立宿主测试
 
@@ -1295,13 +1293,10 @@ tail -n 30 /tmp/lab5-yang-1d3fe34-build.log
 
 在 `1d3fe34` 上，构建编译了内核和用户程序，执行到 `+ ld bin/kernel` 后因 `do_execve` 和 `do_wait` 未定义停止，退出码为 2。`user/testbss.c` 越界写的编译警告对应其测试异常路径，实际停止点是内核链接。此提交还没有 QEMU 串口结果或课程评分。
 
-【此处应放置截图：执行本节的 `make -j1 -C code` 构建和日志查看命令，截取 `+ ld bin/kernel`、两个 `undefined reference` 和退出码 2。此图记录阶段构建的阻塞。】
 
 整合后按同一源码提交先完整构建，再记录 `make -C code qemu` 和 `make -C code grade` 的真实输出。重点核对 `Syscall`、`Process Control`、`hello`、`pgdir`、`badarg`、`yield`、`exit`、`spin` 和 `forktest`。`waitkill` 是课包中的补充用例，补测可中断等待和孤儿托管，单独记录运行结果。
 
-【此处应放置截图：整合后执行 `make -C code qemu`，截取内存与页表自检，以及当前选定用户程序的实际运行输出。】
 
-【此处应放置截图：整合后执行 `make -C code grade`，截取原评分脚本的各测试结论和最终总分。】
 
 ### 5.4 模块三与 COW 的编译验证与用例
 
@@ -1405,7 +1400,6 @@ init check memory pass.
 
 进入 monitor 后输入 help 能列出命令，按 Ctrl+A、松开后按 X 能正常退出。之后周期出现的 `100 ticks` 是原时钟路径每累计 100 次中断的输出，用户进程结束后内核仍在运行。
 
-【此处应放置截图：在项目根目录执行 `make -C code qemu`，截取从 `kernel_execve: pid = 2, name = "hello".` 到 `hello pass.`、全部用户进程退出和内存检查通过的输出；在 `K>` 后输入 `help`，同时截取命令列表。】
 
 #### BSS、退出和等待
 
@@ -1434,7 +1428,6 @@ make -C code qemu
 
 testbss 的最后一次越界写会打印故障现场，属于它主动检查的异常路径；构建时相应数组越界警告也保留。waitkill 的期望是等待中的父进程退出，不能把它原代码末尾不可达的 panic 当作通过标志。
 
-【此处应放置截图：依次执行上述 `build-testbss`、`build-exit`、`build-badarg`、`build-waitkill` 及对应的 `make -C code qemu`，分别截取 BSS 检查、`exit pass.`、`badarg pass.`、两条 kill 成功信息，以及每组最后的 `init check memory pass.`。】
 
 #### 课程评分和补充回归
 
@@ -1448,7 +1441,6 @@ make -C code grade GRADE_TMP=/tmp/lab5-report-grade
 
 `divzero.c` 原来的 C 除零表达式已改为明确的 RISC-V `divw` 并检查 -1；`badsegment.c` 改为 U 态访问 S 态 CSR。报告中的成绩包含这两项用例适配，原评分脚本未改。
 
-【此处应放置截图：执行 `make -C code grade GRADE_TMP=/tmp/lab5-report-grade`，截取各测试 OK 和最终 `Total Score: 130/130`。】
 
 对评分以外的用例，我继续使用当前工程已有的构建和运行入口，每组结束后退出 QEMU 再切换：
 
@@ -1467,7 +1459,6 @@ make -C code qemu
 
 对模块二而言，我主要核对 waitkill 的等待中断、forktest 中 32 个子进程逐一运行和回收，以及 cowtest 中子进程写入后父进程数据保留。cowtest 实际输出的子值为 2222、父值为 1111，末行为 `cowtest pass.`；它同时依赖 C 的 COW 处理和我的启动、等待、回收接口。
 
-【此处应放置截图：依次执行上述 `build-waitkill`、`build-forktree`、`build-cowtest` 和各自的 `make -C code qemu`，截取两条 kill 成功信息、forktree 的最深层路径输出、cowtest 的 child value=2222 与 parent value=1111，以及每组最终的 `init check memory pass.`。】
 
 #### exec 输入和退出码写回的补充检查
 
