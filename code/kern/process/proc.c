@@ -84,9 +84,9 @@ void switch_to(struct context *from, struct context *to);
 
 //lab4 请补充你在lab4中的代码
 
-//lab5 function2 YOUR CODE update alloc_proc
+//lab5 function2 2411824 update alloc_proc
 
-// 继承 Lab4 PCB 初态。
+// 初始化 Lab5 PCB；内核栈分配、PID 和进程登记由 do_fork 完成。
 static struct proc_struct *
 alloc_proc(void)
 {
@@ -107,7 +107,7 @@ alloc_proc(void)
         memset(proc->name, 0, sizeof(proc->name));
         list_init(&proc->list_link);
         list_init(&proc->hash_link);
-        // Lab5 进程树字段的初值供迁移阶段的 set_links 使用，由模块二复核。
+        // 尚未退出、等待或接入进程树，后续由 set_links 建立亲属关系。
         proc->exit_code = 0;
         proc->wait_state = 0;
         proc->cptr = proc->yptr = proc->optr = NULL;
@@ -257,7 +257,7 @@ find_proc(int pid)
     return NULL;
 }
 
-//lab5 function2 YOUR CODE update kernel_thread
+//lab5 function2 2411824 update kernel_thread
 
 int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags)
 {
@@ -385,19 +385,22 @@ static int copy_mm(uint32_t clone_flags, struct proc_struct *proc)
 
 
 
-//lab5 function2 YOUR CODE
+//lab5 function2 2411824
 
-// 继承 Lab4 内核线程启动。init_main 的用户启动与等待由模块二补齐。
+// 为内核线程或用户子进程准备独立的 trapframe 与首次调度上下文。
 static void copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
 {
     // 内核栈顶向下留出一个 trapframe 的空间
     proc->tf = (struct trapframe *)(proc->kstack + KSTACKSIZE) - 1;
     *(proc->tf) = *tf;
 
-    // a0 是返回值：0 表示"我是子线程"，这样 fork 的父子返回值不同
+    // 保留源帧的 epc、status 和其他寄存器，仅设置子进程返回值与栈指针。
     proc->tf->gpr.a0 = 0;
     // 用户态栈指针；内核线程传进来的 esp 为 0，就用中断帧自身的位置
     proc->tf->gpr.sp = (esp == 0) ? (uintptr_t)proc->tf : esp;
+
+    // 首次 switch_to 不应恢复未定义的被调用者保存寄存器。
+    memset(&(proc->context), 0, sizeof(proc->context));
 
     // 关键：上下文 ra 指向 forkret，sp 指向中断帧。
     // 新线程第一次被 switch_to 切换进来时，ret 会跳到 forkret，
