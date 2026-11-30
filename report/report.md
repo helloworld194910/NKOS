@@ -35,11 +35,15 @@
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 | --- | --- | --- | --- |
-| 2412790-杨茜茹 | Codex 桌面应用 | 本次实验的精确版本待本人核对 | Windows 下使用 VS Code 和 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译。 |
+| 2412790-杨茜茹 | Codex 桌面应用 | GPT-6.1 Sol | Windows 下使用 VS Code 和 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译。 |
 | 2411824-于蕾 | Codex | GPT-6（具体快照未单独记录） | Windows 下使用 WSL2 Ubuntu 22.04.5 LTS；在 `/home/lenovo/OS/lab1` 编译、运行和调试。 |
 | 2413921-程子涵 | WorkBuddy 桌面应用 | DeepSeek | Windows 下使用 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译，在 `qemu-system-riscv64` 中运行验证。 |
 
-本阶段在 WSL 的 `/home/yxqjrh/NKOS-lab5` 中执行对象编译和整机构建。宿主测试使用 GCC。QEMU 和交叉工具链的完整版本号在最终复验时随命令留存。
+我在 WSL 的 `/home/yxqjrh/NKOS-lab5` 中执行对象编译和整合复验。图中记录的是我的环境：Ubuntu 26.04.1 LTS，WSL2 内核 `6.18.33.2-microsoft-standard-WSL2`（x86_64），SiFive RISC-V GCC 10.2.0，SiFive RISC-V GDB 10.1，QEMU 4.1.1。
+
+![杨茜茹的 Lab5 WSL 实验环境](screenshots/yang-lab5-wsl-environment.png)
+
+图　杨茜茹在 WSL 中核对 Lab5 使用的系统和工具版本。
 
 我的环境为 Linux `6.6.87.2-microsoft-standard-WSL2`、`riscv64-unknown-elf-gcc 15.1.0`、RISC-V GDB `16.3.90.20250610-git`、QEMU `4.1.1`。以下新增的运行结果均来自这一环境，实验目录下的实际源码根目录是 `code/`。
 
