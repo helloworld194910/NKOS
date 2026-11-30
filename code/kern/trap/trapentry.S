@@ -66,13 +66,23 @@ _save_context:
     .endm
 
     .macro RESTORE_ALL
+    LOCAL _restore_supervisor
+    LOCAL _restore_csrs
 
     #lab3：填写你在lab3中实现的代码，并进行修改补充
 
-    # 迁移 Lab3 恢复主体。返回 U 态的 sscratch 协议由 Lab5 模块二补齐。
+    # 2411824: U 态保存下次陷入的内核栈锚点，S 态使用当前内核栈。
     # 2412790: restore return CSRs before restoring temporary GPRs.
     LOAD s0, 32*REGBYTES(sp)
     LOAD s1, 33*REGBYTES(sp)
+    andi s2, s0, SSTATUS_SPP
+    bnez s2, _restore_supervisor
+    addi s2, sp, 36*REGBYTES
+    csrw sscratch, s2
+    j _restore_csrs
+_restore_supervisor:
+    csrw sscratch, zero
+_restore_csrs:
     csrw sstatus, s0
     csrw sepc, s1
     LOAD x1, 1*REGBYTES(sp)
