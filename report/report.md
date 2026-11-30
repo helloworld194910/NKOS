@@ -1196,9 +1196,26 @@ info registers pc sp a0
 
 这次在 ecall 前看到 `a0=0x12`，即 `SYS_getpid=18`；进入内核后 `scause=8`，保存的 `sepc=0x800092`。到内核分发处，帧中的 epc 已是 `0x800096`。返回前 a0 为 2，sret 后 PC 为 `0x800096`、a0 仍为 2，与用户得到自己的 PID 一致。
 
-【此处应放置截图：加载 hello 符号并按上述命令停在 getpid 的 `ecall`、内核分发与返回处，截取调用号 18、`scause=8`、`epc` 从 `0x800092` 到 `0x800096`，以及 sret 后 `a0=2` 的输出。】
-
 调试时有两个细节容易误判。第一，单步 ecall 后，本次 GDB 停在 `__alltraps+4`，入口的第一次 `csrrw sp, sscratch, sp` 已经执行，sscratch 此时是刚保存下来的用户 sp。解释栈地址时要同时看 PC，不能把它当成尚未交换寄存器的瞬间。第二，在 U 态停止后读取部分 S 态 CSR 得到 `remote failure reply '14'`；我把 CSR 检查放到 sret 前的 S 态断点，返回后检查 PC、sp、a0 和后续输出，没有把远程寄存器读取失败当作恢复过程失败。
+
+##### 杨茜茹的 `getpid` 往返复验
+
+我在共享提交 `cc7a239` 的临时源码副本中构建 `hello`，用 SiFive RISC-V GDB 10.1 连接 QEMU 4.1.1。`ecall` 和 `sret` 的断点用本次编译的反汇编定位。
+
+| 停止位置 | 本次实际结果 |
+| --- | --- |
+| 用户态 `ecall` 前 | `pc=0x800096`，`a0=18`，对应 `SYS_getpid`。 |
+| 进入 `__alltraps` 后 | `sepc=0x800096`，`scause=8`，对应来自用户态的 `ecall`。 |
+| 进入内核 `syscall()` | `current->tf->epc=0x80009a`，已经前移 4 字节。 |
+| 单步执行 `sret` 后 | `pc=0x80009a`，`a0=2`，用户程序收到自己的 PID。 |
+
+![杨茜茹观察 getpid 的 ecall 与内核分发](screenshots/yang-getpid-ecall.png)
+
+图　执行 `ecall` 前检查调用号，陷入后读取 `sepc` 和 `scause`，在内核分发入口核对保存的 `epc`。
+
+![杨茜茹观察 getpid 的 sret 与用户态返回值](screenshots/yang-getpid-sret.png)
+
+图　在 `sret` 停止并单步，确认返回到 `ecall` 的下一条指令，`a0` 为 2。
 
 #### QEMU 源码与宿主侧观察
 
