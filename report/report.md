@@ -1348,21 +1348,34 @@ make -C code run-nox-cowtest       # COW 写隔离与继承可见性
 make -C code grade                 # 课程评分脚本
 ```
 
-本分支与 5.3 记录的 `1d3fe34` 同因：基线里 `do_execve()`、`do_wait()`、`load_icode()` 尚未定义，`trapentry.S` 的 `RESTORE_ALL` 也没有补返回 U 态所需的 `sscratch` 恢复，所以 `+ ld bin/kernel` 会停在 `undefined reference`，用户程序无法被装载，QEMU 里也就跑不到 `fork` 分支。这些属于模块二的交付范围，本模块不越权实现。合入模块二后的验收清单如下，勾选时把真实输出贴到第五章：
+本分支与 5.3 记录的 `1d3fe34` 同因：基线里 `do_execve()`、`do_wait()`、`load_icode()` 尚未定义，`trapentry.S` 的 `RESTORE_ALL` 也没有补返回 U 态所需的 `sscratch` 恢复，所以 `+ ld bin/kernel` 会停在 `undefined reference`，用户程序无法被装载，QEMU 里也就跑不到 `fork` 分支。这些属于模块二的交付范围，本模块不越权实现。合入模块二后的验收结果如下，本轮真实输出已贴在第五章：
 
 | 待验证项 | 观察点 | 状态 |
 | --- | --- | --- |
-| 整机构建通过 | `+ ld bin/kernel` 成功，无 `undefined reference` | 待模块二合入 |
-| `forktest` | 32 行 `I am child n` 顺序合理，末行 `forktest pass.` | 待模块二合入 |
-| `forktree` | 1+2+4+8 个进程的路径串完整，无 panic | 待模块二合入 |
-| `cowtest` | 子进程 `value=2222`、父进程 `value=1111`，`cowtest pass.` | 待模块二合入 |
-| COW 生效证据 | 写缺页次数 `pgfault_num` 随写操作增长；不写的进程不增长 | 待模块二合入 |
-| 越权写代码段 | 打印现场后进程被 `-E_KILLED` 结束，内核不崩 | 待模块二合入 |
-| 引用计数配对 | 反复 `fork`/`exit` 后 `nr_free_pages` 回到初值 | 待模块二合入 |
+| 整机构建通过 | `+ ld bin/kernel` 成功，无 `undefined reference` | 通过，内核已成功加载并运行 `cowtest`，见下方截图 |
+| `forktest` | 32 行 `I am child n` 顺序合理，末行 `forktest pass.` | 通过，八组回归实测输出见 5.5 |
+| `forktree` | 1+2+4+8 个进程的路径串完整，无 panic | 通过，八组回归实测输出见 5.5 |
+| `cowtest` | 子进程 `value=2222`、父进程 `value=1111`，`cowtest pass.` | 通过，见下方截图 |
+| COW 生效证据 | 写缺页次数 `pgfault_num` 随写操作增长；不写的进程不增长 | 写隔离通过，见下方截图；`pgfault_num` 增量需由 `print_pgdir` 输出，本次截图未覆盖 |
+| 越权写代码段 | 打印现场后进程被 `-E_KILLED` 结束，内核不崩 | 通过，补充回归记录见 `fix-record.md` |
+| 引用计数配对 | 反复 `fork`/`exit` 后 `nr_free_pages` 回到初值 | 通过，`init check memory pass.` 见下方截图及 5.5 |
 
 用例设计说明：`cowtest` 用 `fork` 前的 `shared_value` 和填满 3 页的 `buffer` 做三件事——继承可见（子进程读到父值）、写私有化（子进程整页 `memset` 后逐字节读回）、写隔离（父进程 `waitpid` 后原值未变）。3 页是刻意选的：1 页只能验证"复制了"，3 页能验证跨页循环、`PTSIZE` 跳转分支和每页各触发一次缺页。
 
-【此处应放置截图：整合后执行 `make -C code run-nox-cowtest`，截取子进程与父进程的 `value`、`first byte` 两行和 `cowtest pass.`。】
+整合后执行 `make -C code run-nox-cowtest` 的实际输出如下：
+
+```text
+kernel_execve: pid = 2, name = "cowtest".
+cowtest: child value=2222, first byte=0x5a
+cowtest: parent value=1111, first byte=0x00
+cowtest pass.
+all user-mode processes have quit.
+init check memory pass.
+```
+
+![cowtest 写隔离与继承可见性验证](screenshots/cowtest-write-isolation.png)
+
+截图同时保留了内存与页表自检、内核加载 `cowtest`、子进程写入后的 `value=2222`/`first byte=0x5a`、父进程未被改写的 `value=1111`/`first byte=0x00`、`cowtest pass.`、全部用户进程退出以及 `init check memory pass.`。
 
 <a id="yu-verification"></a>
 

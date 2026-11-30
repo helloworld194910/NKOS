@@ -211,7 +211,9 @@ TARGETS: $(TARGETS)
 
 .DEFAULT_GOAL := TARGETS
 
-QEMUOPTS = -hda $(UCOREIMG) -drive file=$(SWAPIMG),media=disk,cache=writeback
+# Lab5 没有定义 SWAPIMG/SFSIMG，run-nox 按 qemu 目标的方式直接加载内核镜像，
+# 避免 -drive file= 空参数导致 QEMU 报 "Must specify either driver or file"。
+QEMUOPTS = -machine virt -nographic -bios default -device loader,file=$(UCOREIMG),addr=0x80200000
 
 .PHONY: qemu spike
 qemu: $(UCOREIMG) $(SWAPIMG) $(SFSIMG)
@@ -246,7 +248,7 @@ run-%: build-%
 	$(V)$(SPIKE) $(UCOREIMG)
 
 run-nox-%: build-%
-	$(V)$(QEMU) -serial mon:stdio $(QEMUOPTS) -nographic
+	$(V)$(QEMU) $(QEMUOPTS)
 
 build-%: touch
 	$(V)$(MAKE) $(MAKEOPTS) "DEFS+=-DTEST=$* -DTESTSTART=$(RUN_PREFIX)$*_out_start -DTESTSIZE=$(RUN_PREFIX)$*_out_size"
