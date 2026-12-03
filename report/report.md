@@ -1,33 +1,34 @@
 # 操作系统实验报告
 
+本报告按 [实验报告模板](../ref/实验报告模板.md) 组织，实验内容依据 [Lab5 手册](../ref/lab5.txt)，实现与结果结合当前代码、组员记录及保留截图说明。
+
 ## 实验基本信息
 
 | 项目 | 内容 |
 | --- | --- |
 | **实验名称** | Lab5：用户进程管理 |
 | **小组成员** | 2412790-杨茜茹、2411824-于蕾、2413921-程子涵 |
-| **完成日期** | 2026-11-30（模块二及本次整合验证） |
+| **完成日期** | 2026-12-03 |
 
 ### 小组分工
 
-| 成员 | 负责的练习或模块 |
-| --- | --- |
-| 2412790-杨茜茹 | 迁移全队需要的 Lab2–4 前置代码；完成模块一用户态系统调用、模块四退出、让出与终止；负责最终代码整合和回归。 |
-| 2411824-于蕾 | 完成模块二首个用户进程的创建与加载、U/S 态返回和 `do_wait()`；负责 ELF 嵌入与加载时机问答、报告定稿和调试记录整理。 |
-| 2413921-程子涵 | 完成模块三用户进程复制和 COW Challenge；负责复制、引用和回收测试及对应报告。 |
+| 成员 | 代码实现与验证 | 报告分工 |
+| --- | --- | --- |
+| 2412790-杨茜茹（A） | 迁移 Lab2–4 的共用代码；完成模块一系统调用和模块四退出、让出与终止；负责代码整合、普通 fork 与 COW 两版回归，以及退出、调度用例复验。 | 编写前序迁移、模块一和模块四；记录最终评分与 getpid 调试结果。 |
+| 2411824-于蕾（B） | 完成模块二的首次用户进程启动、ELF 装载、exec、wait 和 U/S 双向恢复；与 A/C 联验等待、退出及 COW 写回。 | 编写模块二、ELF 加载时机思考题，整理双重 GDB 记录并负责全篇定稿。 |
+| 2413921-程子涵（C） | 完成模块三进程复制及 COW Challenge；验证父子返回值、共享页权限、引用计数和失败回收。 | 编写模块三、COW 设计、状态转换及测试分析，协助核对调试证据。 |
 
-各成员撰写自己的功能、提示词和验证记录，于蕾汇总总稿。双重 GDB 展示由全组共同完成。本文先记录杨茜茹在 `lab5_yang` 上的迁移和功能实现，当前源码证据对应 `6e9bc57`、`1d3fe34`。
-
-我在此基础上补入模块二、加载时机问答、返回路径调试和最终验证。杨茜茹、程子涵原有的分支实现及阶段测试记录保留原文，其中“待模块二合入”“链接尚未通过”描述的是当时的状态；本次整合结果集中记录在 5.5，代码修正过程另见 [问题与修复记录](fix-record.md)。
+分工依据为 [三人分工文档](../ref/Lab5_三人分工.md)。共同修改的 `proc.c`、`trap.c` 按函数和任务标记交接，整合时共同核对 `mm` 引用、退出码和陷入帧约定。
 
 ---
 
 ## 一、实验目的
 
-1. 理解用户态如何借助 `ecall` 切到内核，掌握陷入帧中的调用号、参数、返回值和返回地址。
-2. 了解第一个用户程序从 ELF 数据到用户地址空间，再经 `sret` 开始执行的过程。
-3. 理解 `fork`、`exec`、`exit`、`wait` 的衔接，并能解释父子进程、地址空间、调度与资源回收之间的关系。
-4. 将前序实验的页表、物理页分配、Trap 和内核线程迁到 Lab5，检查这些基础接口能否支持用户进程管理。
+1. 理解首个用户进程的创建过程，能够从 ELF 装载、用户页表、两套栈和陷入帧解释 CPU 如何首次进入 U 态。
+2. 实现从用户库 `ecall` 到内核分发、再经 `sret` 返回的系统调用框架，核对参数、返回值和用户指针检查。
+3. 掌握 `fork`、`exec`、`exit`、`wait` 的配合关系，以及主动让出、时钟调度和终止请求如何影响进程状态。
+4. 实现 COW，理解逻辑地址空间独立与物理页共享如何共存，并通过写隔离、只读保护和回收检查验证正确性。
+5. 学习用规格约束 AI 生成代码，用编译、QEMU 运行和 GDB 调试逐层核对实现。
 
 ---
 
@@ -36,18 +37,8 @@
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 | --- | --- | --- | --- |
 | 2412790-杨茜茹 | Codex 桌面应用 | GPT-6.1 Sol | Windows 下使用 VS Code 和 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译。 |
-| 2411824-于蕾 | Codex | GPT-6（具体快照未单独记录） | Windows 下使用 WSL2 Ubuntu 22.04.5 LTS；在 `/home/lenovo/OS/lab1` 编译、运行和调试。 |
+| 2411824-于蕾 | Codex | GPT-6 | Windows 下使用 WSL2 Ubuntu 22.04.5 LTS。 |
 | 2413921-程子涵 | WorkBuddy 桌面应用 | DeepSeek | Windows 下使用 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译，在 `qemu-system-riscv64` 中运行验证。 |
-
-我在 WSL 的 `/home/yxqjrh/NKOS-lab5` 中执行对象编译和整合复验。图中记录的是我的环境：Ubuntu 26.04.1 LTS，WSL2 内核 `6.18.33.2-microsoft-standard-WSL2`（x86_64），SiFive RISC-V GCC 10.2.0，SiFive RISC-V GDB 10.1，QEMU 4.1.1。
-
-![杨茜茹的 Lab5 WSL 实验环境](images/yang-lab5-wsl-environment.png)
-
-图　杨茜茹在 WSL 中核对 Lab5 使用的系统和工具版本。
-
-我的环境为 Linux `6.6.87.2-microsoft-standard-WSL2`、`riscv64-unknown-elf-gcc 15.1.0`、RISC-V GDB `16.3.90.20250610-git`、QEMU `4.1.1`。以下新增的运行结果均来自这一环境，实验目录下的实际源码根目录是 `code/`。
-
-【此处应放置截图：在项目根目录执行 `cat /etc/os-release`、`uname -srmo`、`riscv64-unknown-elf-gcc --version`、`riscv64-unknown-elf-gdb --version` 和 `qemu-system-riscv64 --version`，截取 Ubuntu、WSL2 内核及三项工具的版本输出。】
 
 ---
 
@@ -55,194 +46,65 @@
 
 ### 3.1 本章节的逻辑主线
 
-Lab4 的执行流主要在内核线程之间切换。Lab5 要先给一个进程准备用户地址空间和用户栈，再让它在 U 态执行；需要内核服务时，由 `ecall` 陷入 S 态。内核从 Trap 帧取得调用号和参数，选择对应服务，把结果写回帧，最后恢复现场。`fork` 让同一调用分出父子两条执行流，`exec` 换掉当前程序映像，`exit` 与 `wait` 分两步结束和回收进程。
+Lab4 已经能创建内核线程并在它们之间切换，但所有线程都在 S 态执行。Lab5 围绕用户进程管理继续解决三个问题：怎样让一个程序在受限制的 U 态运行，怎样让它通过受控入口获得内核服务，以及怎样在创建、执行和结束过程中维护进程与内存资源。
+
+首先，用户程序需要独立的 `mm`、VMA、页表和用户栈，内核还要为它保留内核栈及上下文。ELF 装载完成后，CPU 仍在执行内核代码；只有恢复入口、用户栈和特权级状态，再执行 `sret`，程序才真正开始在 U 态取指。首次启动借用的是异常返回机制，因此可以构造好陷入帧后直接进入 `forkrets → __trapret`，不必先人为触发一次异常。
+
+程序开始运行后，用户库把调用号放入 `a0`，参数放入 `a1`–`a5`，通过 `ecall` 进入内核。硬件保存返回位置与原因，汇编切换栈并保存寄存器，C 代码再解释请求和更新进程资源。普通调用将结果写回 `a0` 后继续原程序；`fork` 为父子准备不同返回值；`exec` 将返回现场改为新程序入口；`exit` 则让当前执行流结束，不再返回用户态。
+
+进程结束还需要等待者参与。退出者先释放自己的用户地址空间引用，保存退出码并进入僵尸态；父进程在 `wait` 中取得退出码，最后释放子进程的内核栈和 PCB。这样既能保留退出结果，也避免进程在仍使用自身内核栈时把栈释放。COW 在这一生命周期上进一步延迟物理页复制：父子保留各自的地址空间描述和页表，暂时共享数据页，发生合法写入时才分离。
+
+```text
+启动：内核初始化 → idle/init → user_main → ELF 装载 → 构造用户现场 → sret → 用户程序
+服务：用户库 → ecall → 保存现场与切栈 → syscall → 内核服务 → 恢复现场 → sret
+管理：fork 创建子进程 → 独立执行或 exec 换程序 → exit 留下退出状态 → wait 最终回收
+```
+
+这三条路径共用 PCB、`mm` 和陷入帧。理解它们的联系，才能解释为什么一次系统调用返回值正确，仍不足以证明页表、进程树和资源回收都正确。
 
 ### 3.2 功能的逐步实现
 
-1. 我先迁移全队后续功能共用的物理内存、页表、启动、Trap、内核线程和调度实现，保留 Lab5 提供的进程树和用户返回相关接口。
-2. 接通模块一的调用约定。用户库和内核分发在 `a0` 及 `a1`–`a5` 上对齐后，才能用同一入口验证 `getpid`、`fork`、`wait` 等服务。
-3. 模块二负责装载和首次用户态返回，模块三负责用户地址空间复制和子进程登记。我的 `sys_exec()`、`sys_wait()`、`sys_fork()` 分别通过已有公开接口接到这些实现。
-4. 我完成模块四的进程控制。当前进程先处理用户地址空间、留下退出码并切走，父进程之后才能回收 PCB 和内核栈。时钟和 `yield` 通过同一个调度标志让进程交出 CPU。
+报告按照手册的模块顺序说明实现。开发时，首个用户进程、fork 和退出等待存在相互依赖，因此先约定接口、分别编译，再合并验证；不能把模块编号直接当成彼此完全独立的开发顺序。
 
-### 3.3 我负责部分的实现顺序
+1. **迁移 Lab2–4 的基础能力。** 先补齐物理页分配、Sv39 页表、Trap、PCB、内核线程、调度和上下文切换。装载、复制和回收都会调用这些接口；若页表插入或撤销本身有误，上层即使实现正确也无法可靠运行。Lab3 的返回宏还要在模块二中扩充为 U/S 双向恢复。
+2. **模块一先统一系统调用入口。** 核对用户库与内核的调用号、参数位置和 RV64 位宽，在 U 态 `ecall` 分支推进 `epc` 并接上分发表。这样后续 `fork`、`exec`、`wait` 等功能就有统一入口，非法编号和用户指针也能在明确的位置检查。此时底层 `do_*` 尚未全部实现，入口对象编译通过不代表整机已经能链接运行。
+3. **模块二建立首个可运行的用户进程。** 在已有内核线程创建路径上，依次准备 PCB/首次上下文、U/S 恢复、ELF 与用户栈、exec 输入处理，再把 `init_main` 和 `user_main` 接起来。这个顺序是因为 `sret` 要使用已完成的陷入帧，而构造用户帧之前必须先有合法的程序入口、页表和用户栈。`do_wait()` 同属模块二，需要与模块四共同约定退出状态和唤醒方式。
+4. **模块三完成普通 fork。** 在首个用户进程能够执行后，复制它的 VMA、用户页和寄存器现场，为子进程建立独立内核栈与 PCB，再登记 PID 和亲属链。系统调用入口已推进 `epc`，子帧只需设置 `a0=0`，父进程得到子 PID。先验证深拷贝，可以把执行现场或进程登记错误与后续 COW 错误分开定位。
+5. **模块四与 wait 共同完成结束和调度。** `do_exit()` 释放用户地址空间引用、发布僵尸状态并唤醒等待者；`do_wait()` 写回退出码后回收栈和 PCB。父进程提前退出时将子进程转交 init。`yield` 和时钟中断设置 `need_resched`，在返回用户态前触发调度；`kill` 设置退出标志，并唤醒可中断等待。只有这部分接好，fork 用例才能完整结束而不遗留资源。
+6. **最后引入 COW，再做整合回归和调试。** 保留普通 fork 的进程创建逻辑，把页复制替换为只读共享，并在写缺页时复制或恢复独占页权限。随后复查重复 fork、内核写回、exec 和退出，因为它们都会改变共享页的引用与权限。最终结合课程评分、`cowtest` 和 GDB 的 `ecall/sret` 观察验证各模块的配合。
 
-**记录人：** 2411824-于蕾
+### 3.3 模块之间需要对齐的约定
 
-我负责的是“一个内核线程怎样变成能够执行、退出并被回收的用户进程”。A 提供的基线已经能创建内核线程，C 的 fork 路径负责申请子进程资源和登记进程关系，我在这两个接口之间接通程序装载和等待。
+| 连接位置 | 共同约定 | 不一致时的表现 |
+| --- | --- | --- |
+| 用户库与内核分发 | `a0` 为调用号及返回值，`a1`–`a5` 为参数；指针按 RV64 机器字传递。 | 调错服务、参数截断，或负错误码返回异常。 |
+| 系统调用入口与 fork | `ecall` 入口只推进一次 `epc`，子帧继承该地址并将 `a0` 设为 0。 | 子进程重复执行 fork，或父子无法区分返回值。 |
+| 装载与异常返回 | 用户入口、栈和 SPP/SPIE 正确；返回 U 态前设置 `sscratch`，最后恢复 sp。 | 程序装入但没有开始执行，或下一次陷入使用错误的栈。 |
+| fork/COW 与 exec/exit | `mm_count` 统计共享同一 `mm` 的进程引用，`Page.ref` 统计用户物理页映射引用。 | 提前释放共享页、重复释放，或退出后泄漏。 |
+| exit、wait 与 kill | 僵尸保留退出码和栈/PCB；写回成功后才回收；等待被唤醒后重新检查退出标志和子进程状态。 | 丢失唤醒、回收后无法重试写回，或被终止的进程再次睡眠。 |
 
-具体分为六步：先核对 PCB 和 `copy_thread()` 的初值，再补齐双向异常返回；随后实现 ELF 校验、段装载和用户栈，处理 exec 的旧地址空间替换，完成 wait 的阻塞和最终回收，最后把 `init_main()`、`user_main()` 与嵌入镜像连起来。这个顺序先确定了“恢复什么现场”，再准备对应的用户内存，最后让启动线程实际走到 `sret`。
+这些约定也是联调检查的顺序：先核对执行入口和现场，再核对数据与权限，最后核对退出后的资源归属。
 
 ---
 
 ## 四、实验内容与实现
 
-### 功能模块：Lab2–4 前置代码迁移
+本章按实验手册的四个功能模块、COW Challenge 和调试分支任务展开。完整提示词集中保存在 [prompt.md](prompt.md)，各模块下保留对应规格；提示词中的基线和未完成依赖描述属于当时的开发阶段，最终运行结果统一见第五章。实现说明以当前代码为准。
+
+### 前置工作：迁移 Lab2–4 的共用代码
 
 **负责人：** 2412790-杨茜茹
 
-#### 模块功能描述
+Lab5 需要继续使用前序实验的内存、中断和内核线程能力，不能只填写本章新增的系统调用函数。我们先迁入物理页分配与页表操作、异常入口、内核线程创建、轮转调度及 `switch_to()` 上下文切换，形成提交 `6e9bc57` 的共同基线。迁移时保留 Lab5 已有的进程亲属链和公开接口，再由各模块补充本章语义。
 
-**需要实现/修改的函数：**
+| 基础能力 | 本章中的用途 | 需要继续核对的地方 |
+| --- | --- | --- |
+| 物理页与页表操作 | ELF 装载申请页面，fork 建立映射，exit/exec 撤销映射。 | 引用计数、分配失败回滚，以及同页权限更新后的 TLB 刷新。 |
+| Trap 保存与恢复 | 系统调用、时钟和 COW 缺页共用异常入口。 | U/S 两种来源的栈协议；返回宏的扩充在模块二完成。 |
+| PCB、内核线程与切换 | idle/init 启动、过渡线程创建、子进程首次调度。 | `context` 与完整陷入帧职责不同，用户栈不能代替内核切换栈。 |
+| 调度与临界区 | 选择可运行进程，协调创建登记、等待睡眠和退出唤醒。 | 当前为单核模型，关中断区必须恢复原中断状态。 |
 
-```c
-// code/kern/mm/default_pmm.c
-static void best_init(void);
-static void best_insert_free_block(struct Page *base, size_t n);
-static void best_init_memmap(struct Page *base, size_t n);
-static struct Page *best_alloc_pages(size_t n);
-static void best_free_pages(struct Page *base, size_t n);
-static size_t best_nr_free_pages(void);
-extern const struct pmm_manager default_pmm_manager;
-
-// code/kern/mm/pmm.c
-static void page_init(void);
-pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create);
-int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm);
-void page_remove(pde_t *pgdir, uintptr_t la);
-static void check_pgdir(void);
-static void check_boot_pgdir(void);
-
-// code/kern/trap/trap.c
-void interrupt_handler(struct trapframe *tf);
-void exception_handler(struct trapframe *tf);
-
-// code/kern/process/proc.c
-static struct proc_struct *alloc_proc(void);
-int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags);
-static int copy_mm(uint32_t clone_flags, struct proc_struct *proc);
-static void copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf);
-static int init_main(void *arg);
-void proc_init(void);
-void proc_run(struct proc_struct *proc);
-void cpu_idle(void);
-int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);
-
-// code/kern/schedule/sched.c；switch_to 由 code/kern/process/switch.S 实现
-void schedule(void);
-void switch_to(struct context *from, struct context *to);
-```
-
-汇编还涉及 `code/kern/init/entry.S` 的 `kern_entry`、`boot_page_table_sv39`，以及 `code/kern/trap/trapentry.S` 的 `__alltraps`、`RESTORE_ALL`、`__trapret`。
-
-**功能说明：**
-
-我从组内 Lab4 `444c0c2` 取前序实现，按函数落到 Lab5 原始框架 `569be17`，迁移结果提交为 `6e9bc57`。此次把全队会用到的前置能力放进同一个基线，包括于蕾后续要用的线程初态和 Trap 恢复，以及程子涵做进程复制需要的页映射和引用计数。
-
-- **物理内存与页表。** `page_init()` 读取 DTB 的 RAM 范围，初始化页描述符，并将描述符数组之后的完整空闲页登记给物理页管理器。沿用本组的 Best-Fit 策略，注册名仍是框架和评分脚本使用的 `default_pmm_manager`。映射创建和删除保留引用计数与 TLB 同步，`get_pte()` 用 `ptd_create()` 创建非叶项。原有页表检查按当前真实映射核对非叶项和启动大页。
-- **启动和 Trap。** `entry.S` 开启分页时暂用恒等映射取指，跳到高地址后清除临时项。Trap 汇编继续用框架已有的 `SAVE_ALL` 保存现场；我迁入 Lab3 的调用 C 处理函数和寄存器恢复部分，给模块二的双向用户态返回留出同一帧布局。
-- **内核线程和调度。** 把旧 PCB 初始化、内核线程初态、调度器和 `switch_to()` 接到 Lab5。临时的内核线程 `do_fork()` 使用 Lab5 已有的 `set_links()` 登记进程树，`copy_mm()` 此时仅支持旧的内核线程场景。`proc_run()` 在切换当前进程时更新 `satp` 并刷新 TLB。
-
-#### 最终提示词
-
-[前置迁移完整提示词](prompts.md#yang-prerequisites)。下方为同一份复现规格。
-
-````markdown
-[PROMPT]
-
-**任务**　在 Lab5 课程框架 `569be17` 上迁移本组 Lab4 `444c0c2` 已继承的 Lab2–4 实现，给全组提供同一套物理内存、页表、启动、Trap、内核线程和调度基础。复用可用的函数，按 Lab5 的结构和启动约定适配。后续首个用户进程和用户地址空间复制都依赖这套基线。
-
-**操作要求**　必须修改工程中的实际文件。按下表定位已有的 `lab2`、`lab3`、`lab4` 标记和 Lab5 过渡位置。迁移前核对同名函数的签名、数据结构变化及来源提交。保留 Lab5 页表辅助函数、进程树、用户 ELF 构建、评分入口和既有保存现场逻辑。
-
-**输出要求**　列出来源提交、实际落点和 Lab5 适配点。对这 8 个对象执行编译，报告真实结果，并列出仍依赖 Lab5 新模块的入口。
-
-[RELY]
-
-| 当前工程文件 | 已有依赖与约定 |
-| --- | --- |
-| `code/kern/mm/default_pmm.c`、`code/kern/mm/pmm.h`、`code/kern/mm/memlayout.h` | `struct pmm_manager`、`struct Page`、`free_area_t`、`PageReserved`、`PageProperty`、空闲链表和原 `default_check()` 约定。框架使用 `default_pmm_manager`。 |
-| `code/kern/mm/pmm.c`、`code/kern/mm/mmu.h`、`code/libs/riscv.h`、`code/kern/driver/dtb.h` | `get_memory_base()`、`get_memory_size()`、`nbase`、`pages`、`PADDR`、`KADDR`、页引用计数；Sv39 通过 `PDX1`、`PDX0`、`PTX` 逐级定位，非叶用 `ptd_create()`，叶子用 `pte_create()`。 |
-| `code/kern/init/entry.S`、`code/tools/kernel.ld` | 物理装载地址 `0x80200000`；内核链接到高地址；`boot_page_table_sv39` 及高半区直接映射供 `page_init()` 使用。 |
-| `code/kern/trap/trap.h`、`code/kern/trap/trapentry.S`、`code/kern/driver/clock.h` | `struct trapframe` 的寄存器和 CSR 槽位、已有 `SAVE_ALL`、`forkrets`、`trap()`、`clock_set_next_event()` 和 `ticks`。 |
-| `code/kern/process/proc.h`、`code/kern/process/proc.c`、`code/kern/schedule/sched.c` | `struct context`、`struct proc_struct`、`boot_pgdir_pa`、`set_links()`、`hash_proc()`、`wakeup_proc()`、`proc_list`、`local_intr_save/restore`；`set_links()` 已负责进程链及计数。 |
-
-[GUARANTEE]
-
-| 允许修改的文件 | 必须提供或适配的入口 |
-| --- | --- |
-| `code/kern/mm/default_pmm.c` | `static void best_init(void)`、`static void best_init_memmap(struct Page *base, size_t n)`、`static struct Page *best_alloc_pages(size_t n)`、`static void best_free_pages(struct Page *base, size_t n)`、`static size_t best_nr_free_pages(void)`、内部 `best_insert_free_block(struct Page *base, size_t n)`，注册 `const struct pmm_manager default_pmm_manager`。 |
-| `code/kern/mm/pmm.c` | `static void page_init(void)`、`pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create)`、`int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)`、`void page_remove(pde_t *pgdir, uintptr_t la)`；按实际非叶权限和启动大页适配 `check_pgdir()`、`check_boot_pgdir()`。 |
-| `code/kern/init/entry.S` | 适配 `kern_entry` 和 `boot_page_table_sv39`，接好临时恒等映射、分页开启及高地址跳转。 |
-| `code/kern/trap/trap.c` | `void interrupt_handler(struct trapframe *tf)`、`void exception_handler(struct trapframe *tf)` 的 Lab3 基础，内部指令长度辅助函数。 |
-| `code/kern/trap/trapentry.S` | `__alltraps`、`__trapret` 和 `RESTORE_ALL` 的 Lab3 恢复主体，匹配已有 Trap 布局。 |
-| `code/kern/process/proc.c` | `alloc_proc()`、`kernel_thread()`、`copy_mm()`、`copy_thread()`、`init_main()`、`proc_init()`、`proc_run()`、`cpu_idle()`、`do_fork()` 的旧内核线程路径。 |
-| `code/kern/process/switch.S`、`code/kern/schedule/sched.c` | `void switch_to(struct context *from, struct context *to)` 和 `void schedule(void)`。 |
-
-只在上表范围迁入所需实现。`check_pgdir()`、`check_boot_pgdir()` 的改动限于准确验证当前 Sv39 表项和启动映射。保留 `default_pmm_manager` 对外名称、原 `default_check()`、Lab5 原构建与评分、`SAVE_ALL`、`forkrets` 和 `wakeup_proc()`。保留课程标记。首次用户进程、U/S 双向恢复、`do_wait()` 和用户地址空间复制留给对应 Lab5 模块。
-
-[SPECIFICATION]
-
-### `best_init()`、`best_init_memmap()`、`best_insert_free_block()`、`best_alloc_pages()`、`best_free_pages()`、`best_nr_free_pages()`
-
-**Pre-Condition**　页描述符和标志按当前框架定义；登记区间来自保留页，划拨或释放请求以页数为单位。
-
-**Post-Condition**　空闲链按物理地址递增，块头保存长度和 `PageProperty`，`nr_free` 等于空闲页总数。注册对象调用迁入的函数和原检查函数。
-
-- **Case 1 · 初始化与登记**　`best_init()` 建立空链并归零；`best_init_memmap()` 校验 `n > 0` 和保留标志，清理页状态后登记整个区间。
-- **Case 2 · 选择与拆分**　`best_alloc_pages()` 选长度最小且足够的块；相同长度取先遇到的低地址块。摘除旧头，余块就地登记，空闲数只扣实际分配页数。
-- **Case 3 · 空闲不足**　找不到合适的连续块时返回 `NULL`，链表和计数保持原状。`n == 0` 由既有断言拒绝。
-- **Case 4 · 释放与合并**　`best_free_pages()` 清理页状态，辅助函数按地址插链；前插与尾插均只执行一次，分别检查前后物理邻接块并合并。`best_nr_free_pages()` 返回计数。
-
-**Requirements**　管理器注册名与评分脚本一致，空闲数只随登记、分配和释放变化。拆分余块与合并后链表中每块只保留一个有效块头。
-
-### `page_init()` 与启动入口
-
-**Pre-Condition**　DTB 已提供 RAM 范围；启动页表可覆盖高地址内核及即将管理的物理内存。
-
-**Post-Condition**　高地址入口可继续取指；`pages`、`npage`、`va_pa_offset` 与物理布局一致，空闲范围在页描述符数组之后。
-
-- **Case 1 · 启动切换**　写入 `satp` 后先借临时恒等映射保持取指，再跳到高地址，从根表删除临时项并执行 `sfence.vma`。
-- **Case 2 · DTB 和描述符**　验证 RAM 起点、长度、加法溢出与内核覆盖范围。裁剪并按页对齐可管理末端。初始化 `npage - nbase` 个描述符为保留页，只将描述符数组末端向上对齐后的完整空闲页登记给 PMM。
-- **Case 3 · 参数无效或资源不足**　无效 DTB、描述符放不下等条件给出明确诊断；有效内存范围内没有剩余完整空闲页时跳过空闲区登记。
-
-**Requirements**　管理上界、描述符区间和启动映射要彼此一致。保留原启动入口及 DTB 参数传递。
-
-### `get_pte()`、`page_insert()`、`page_remove()` 与页表检查
-
-**Pre-Condition**　传入有效的页表根，`get_pte()` 的用户页映射路径按 4 KiB 页表层次访问。
-
-**Post-Condition**　叶项映射、引用计数和 TLB 一致；失败时仅回滚本次新建的页表资源。
-
-- **Case 1 · 查询与创建**　`create=0` 遇到缺表返回 `NULL`；`create=1` 分配并清零所需中间页表，两个非叶项用 `ptd_create()` 创建。
-- **Case 2 · 插入或替换**　先增加新页引用；同页重插抵消多加的引用并更新权限。替换旧页时撤销旧映射，提交新叶项后同步 TLB。
-- **Case 3 · 分配失败**　返回 `-E_NO_MEM`。本次新建第一张表、第二张表分配失败时恢复原根项并释放新表；已有表仍归原地址空间。
-- **Case 4 · 删除**　缺表、空叶项和重复删除直接返回。有效项先清除和同步 TLB，再减少页引用，归零才释放物理页。空的中间表由地址空间清理路径管理。
-- **Case 5 · 自检**　`check_pgdir()` 核对用户权限在叶项，两级非叶均为有效表指针；`check_boot_pgdir()` 按根级 1 GiB 叶项核对内核直接映射的地址关系。
-
-**Requirements**　保留自检对映射替换、引用和回收的检查。检查启动大页时直接使用对应根叶项。
-
-### `interrupt_handler()`、`exception_handler()`、`__alltraps`、`__trapret` 与 `RESTORE_ALL`
-
-**Pre-Condition**　Lab5 已有 `SAVE_ALL` 及 `trapframe` 排布可用；此任务验证旧内核线程需求。
-
-**Post-Condition**　内核 Trap 能把帧交给 C 并按原布局恢复，Lab3 的内核时钟与异常处理作为 Lab5 拓展的起点。
-
-- **Case 1 · 时钟/软件中断**　时钟重装并计数，软件中断清对应挂起位。中断保留原 `epc`，Lab5 不沿用固定次数关机策略。
-- **Case 2 · 内核同步异常**　断点、非法指令根据编码确定 2 或 4 字节后推进 `epc`，无法判定长度时保留诊断。用户异常留给模块一接入。
-- **Case 3 · 调用与恢复**　`__alltraps` 传入帧指针并调用 `trap()`，然后经 `__trapret` 恢复 `sstatus`、`sepc`、通用寄存器及栈指针，执行 `sret`。
-
-**Requirements**　恢复顺序遵循 `SAVE_ALL` 与 `trapframe` 槽位；U/S 双向栈恢复由模块二在基线上完成。
-
-### `alloc_proc()`、`kernel_thread()`、`copy_mm()`、`copy_thread()`、`init_main()`、`proc_init()`、`proc_run()`、`cpu_idle()`、`do_fork()`、`schedule()`、`switch_to()`
-
-**Pre-Condition**　PMM、内核堆和内核页表可用，Lab5 已提供 PID、哈希、亲属链和唤醒接口。
-
-**Post-Condition**　具备 Lab4 内核线程创建和切换的基础，并为后续 Lab5 模块保留原有接口。
-
-- **Case 1 · 启动和现场**　`alloc_proc()` 初始化 PCB、链节点和新加字段。`proc_init()` 建立 idle 及 init 的旧路径。`kernel_thread()` 构造 S 态起始帧；`copy_thread()` 保存帧，设置子线程 `a0=0` 及首次进入 `forkret` 的上下文。`init_main()` 仅提供迁移阶段的内核线程入口。
-- **Case 2 · 创建登记**　`do_fork()` 依次分配 PCB、内核栈、准备地址空间及现场，再在临界区分配 PID、挂哈希、调用 `set_links()` 并唤醒。`copy_mm()` 仅处理内核线程，遇到已有用户 `mm` 返回 `-E_INVAL`，交给模块三提供真正复制。
-- **Case 3 · 创建失败**　达到进程数限制或资源不足返回相应错误，回收已申请的栈和 PCB，不残留半注册的进程。
-- **Case 4 · 切换与空闲**　`cpu_idle()` 按 `need_resched` 调 `schedule()`，后者选就绪进程，无其他候选时选 idle。`proc_run()` 关中断更新 `current`、切 `satp` 并同步 TLB，`switch_to()` 保存和恢复 `ra`、`sp` 与 `s0`–`s11`。
-
-**Requirements**　启动页表根使用物理地址。`set_links()` 已含进程数递增，调用处只登记一次。阶段验收使用 `make -C code` 指定这 8 个对象，后续待 Lab5 模块接齐后验证启动和用户进程。
-````
-
-#### 实现迭代过程
-
-##### 第一次迭代
-
-**问题解决策略：** 我先核对哪些内容能直接沿用，哪些要求按 Lab5 适配。页表检查要同时认识 4 KiB 用户页的非叶项和启动时的根级大页。进程树使用框架的 `set_links()`，这样登记子链时进程数只增加一次。首个用户进程的装载和用户 `fork` 留到对应模块接入再验证。
-
-**最终结果：** 8 个迁移对象编译通过，提交 `6e9bc57` 已推到 `lab5_yang`。这次验证记录的是迁移对象的编译结果。
+迁移阶段先做对象编译和接口检查。已有页表专项记录还覆盖同页重插、共享页替换、最后引用释放和分配失败回滚，验证范围见第五章。后续整合仍发现并修正了跨 VMA 的页表回收和分配器问题，说明基础接口通过局部检查后，还需要接受用户进程生命周期的验证。
 
 ### 功能模块一：用户态系统调用
 
@@ -288,7 +150,7 @@ int exec(const char *name, size_t len, const unsigned char *binary, size_t size)
 
 **功能说明：**
 
-我先从用户库和 `unistd.h` 核对调用约定。这个 Lab5 框架在 `a0` 放调用号，参数放 `a1`–`a5`，返回值仍放 `a0`。`exception_handler()` 确认是 U 态 `ecall` 后，先推进 `epc` 4 字节再分发。这样 `fork` 复制陷入帧时，子进程也从 `ecall` 的下一条指令开始；创建路径在子帧写入 0，父帧收到分发返回的子进程 PID。用户态其他同步异常在当前基础实现中记录现场并以 `-E_KILLED` 退出。
+我先从用户库和 `unistd.h` 核对调用约定。这个 Lab5 框架在 `a0` 放调用号，参数放 `a1`–`a5`，返回值仍放 `a0`。`exception_handler()` 确认是 U 态 `ecall` 后，先推进 `epc` 4 字节再分发。这样 `fork` 复制陷入帧时，子进程也从 `ecall` 的下一条指令开始；创建路径在子帧写入 0，父帧收到分发返回的子进程 PID。基础版将其他用户同步异常记录后以 `-E_KILLED` 结束进程；整合 COW 后，合法的写时复制缺页先尝试修复，成功时保留 `epc`，让触发写入的指令重新执行。
 
 | 请求 | 我的处理 |
 | --- | --- |
@@ -302,7 +164,7 @@ int exec(const char *name, size_t len, const unsigned char *binary, size_t size)
 
 #### 最终提示词
 
-[用户态系统调用完整提示词](prompts.md#yang-syscall)。下方为同一份复现规格。
+[用户态系统调用完整提示词](prompt.md#功能模块一-用户态系统调用)。规格重点是把寄存器传参、内核语义与异常返回分开：`[RELY]` 列出编号、陷入帧和 `do_*` 接口，`[SPECIFICATION]` 分别约束合法调用、非法编号及指针参数。这样既能检查转发是否正确，也能防止把进程管理逻辑重复写进 `sys_*` 封装。下方保留本模块的提示词与规格。
 
 ````markdown
 [PROMPT]
@@ -326,7 +188,7 @@ int exec(const char *name, size_t len, const unsigned char *binary, size_t size)
 
 [GUARANTEE]
 
-- `code/kern/trap/trap.c` 提供 `void exception_handler(struct trapframe *tf)` 的用户分支，内核同步异常继续用迁入的处理逻辑。时钟调度另见任务三。
+- `code/kern/trap/trap.c` 提供 `void exception_handler(struct trapframe *tf)` 的用户分支，内核同步异常继续用迁入的处理逻辑。时钟调度见模块四。
 - `code/kern/syscall/syscall.c` 提供 `void syscall(void)`，以及签名为 `static int sys_名称(uint64_t arg[])` 的 `sys_exit`、`sys_fork`、`sys_wait`、`sys_exec`、`sys_yield`、`sys_kill`、`sys_getpid`、`sys_putc`、`sys_pgdir`。分发表指向这 9 个实现，handler 放在初始化分发表之前。
 - `code/user/libs/syscall.c` 用 `static inline int syscall(uintptr_t num, uintptr_t arg0, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4)` 统一发起 `ecall`，调整已有封装传参。新增 `int sys_exec(const char *name, size_t len, const unsigned char *binary, size_t size)`，在用户头文件中声明；在 `ulib.c/.h` 新增同参数的 `int exec(...)`。
 - `code/kern/mm/pmm.c` 实现 `void print_pgdir(void)`，只展示当前用户 VMA 内存在的用户页映射及其读写执行权限。
@@ -392,7 +254,11 @@ int exec(const char *name, size_t len, const unsigned char *binary, size_t size)
 
 **遇到的问题：** 在 WSL 完整构建进入 `bin/kernel` 链接时，`sys_exec()`、`sys_wait()` 分别报 `undefined reference to do_execve` 和 `undefined reference to do_wait`。
 
-**最终结果：** 本人提交 `1d3fe34` 的相关对象已重新编译。宿主测试通过了 `ecall` 步长、编号边界和转发检查。上述两个符号由模块二提供，真实用户态 `exec`、`wait` 与整机运行留到联调。
+**问题解决策略：** 核对报错符号的声明和调用参数，确认 `do_execve()`、`do_wait()` 由模块二提供。在提示词中保留公开签名和跨模块依赖，不添加固定返回值来绕过链接错误。
+
+**阶段结果：** 提交 `1d3fe34` 的相关对象重新编译，宿主检查覆盖 `ecall` 步长、编号边界和转发；当时尚未完成整机链接。模块二合入后，hello、badarg、exit 等用例通过，`getpid` 往返的寄存器与返回位置也由 GDB 复验，见本章调试任务与第五章。
+
+**关键改进：** 将参数槽和位宽写成明确约定，使用完整宽度校验调用号，并区分 VMA 初检与实际访问时的页映射检查。
 
 ### 功能模块二：第一个用户进程的创建与加载
 
@@ -488,7 +354,7 @@ copy_end   = min(la + PGSIZE, p_va + p_filesz);
 
 #### 最终提示词
 
-[模块二六项完整提示词](prompts.md#yu-module2) 按实现顺序保留了实际使用的函数签名、修改范围和各分支规格。我把一条大任务拆成六项，主要是为了让每一步都能说清入口、资源归属和失败后的状态。
+[模块二六项完整提示词](prompt.md#yu-module2) 按实现顺序保留了函数签名、修改范围和各分支规格。我把大任务拆成六项，分别规定前置条件、成功状态、失败状态及资源释放责任。例如，exec 的规格区分释放旧 mm 前后两类失败，wait 的规格要求写回失败后仍保留可等待的僵尸。这样检查生成代码时，可以逐条追踪资源和执行流。
 
 | 任务 | Pre-Condition 的重点 | Post-Condition 与 Case 的重点 |
 | --- | --- | --- |
@@ -599,9 +465,11 @@ Requirements：不硬编码 PID、不重复创建 init；资源检查真实通�
 
 **遇到的问题：** 整合后出现 testbss 少两个空闲页、waitkill 第二次 fork 后的栈写缺页，以及 forktest 的末行通过但部分子进程没有正常输出。另有 SLOB 缓存造成的空闲页差异和 divzero 的编译器行为差异。
 
-**问题解决策略：** 我沿页表回收和权限复制路径定位，再在临时副本验证修正。得到确认后修复了 `exit_range()` 的整个目录检查、`copy_range()` 的已有 COW 标记继承，以及分配器容量取整和真实统计。init 同时核对活跃堆字节与“物理空闲页 + 分配器持有页”，保留缓存的同时仍能发现对象或页表泄漏。RISC-V 用例适配和控制台输入修正也逐项记录在 [修复记录](fix-record.md)。
+**问题解决策略：** 我沿页表回收和权限复制路径定位，再在临时副本验证修正。得到确认后修复了 `exit_range()` 的整个目录检查、`copy_range()` 的已有 COW 标记继承，以及分配器容量取整和实际占用统计。init 同时核对活跃堆字节与“物理空闲页 + 分配器持有页”，保留缓存的同时检查对象或页表是否泄漏。RISC-V 用例适配和控制台输入修正也记录在 [修复记录](logs/fix-record.md)。
 
-**最终结果：** 本次重新运行原评分入口得到 `130/130`，其中包含当前已修正的基础代码及 `divzero/badsegment` 用户程序；评分脚本和评分标准保持原样。补充回归中 waitkill、forktree、cowtest 均通过，forktest 的 32 个子进程输出也逐一核对，详见 5.5。
+**最终结果：** 已有整合记录中，原评分入口得到 `130/130`，其中包含修正后的基础代码及 `divzero/badsegment` 用户程序；评分脚本和标准未改。补充回归覆盖 waitkill、forktree、cowtest 和 forktest 子进程输出，详见第五章。另一次独立复验出现了字符交错，报告保留其完整行检查失败的结果。
+
+**关键改进：** 区分装载完成和开始执行，明确 exec 的输入暂存时机、wait 的写回与回收顺序，并把堆缓存与用户页泄漏分开核算。
 
 #### 思考题：用户程序何时进入内存
 
@@ -637,41 +505,41 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 
 **功能说明：**
 
-模块三要回答的问题是"一个进程怎样变成两个"。`do_fork()` 管资源申请的先后顺序和失败回滚，`copy_mm()` 决定子进程拿到哪一类地址空间，`dup_mmap()` 与 `copy_range()` 把父进程的虚拟内存按"区间 → 页"两级复制过来。三层分工对应三种粒度：进程层管生命周期，地址空间层管 vma 元数据，页表层管物理页与映射。
+模块三要回答的问题是“一个进程怎样变成两个”。`do_fork()` 组织资源申请和失败回滚，`copy_mm()` 决定子进程共享还是新建地址空间，`dup_mmap()` 与 `copy_range()` 按“区间 → 页”两级建立映像。普通深拷贝版分配独立物理页；当前 COW 版仍有独立的 `mm`、VMA 和用户页表，但先共享物理页，写入时再分离。
 
-- **进程层：申请顺序与可回退性。** 顺序固定为 PCB → 内核栈 → 地址空间 → 中断帧 → 登记，每一步失败只回滚已经成功的部分，撤销顺序与申请顺序相反。`proc->parent` 在 `copy_mm()` 之前设置，因为复制阶段打的诊断信息要靠它定位"是谁的孩子"——此时 pid 还没分配。`copy_thread()` 必须在地址空间就绪之后调用：它把父进程的陷入帧按值拷进子进程内核栈顶，并令子进程的 `tf->a0 = 0`、`tf->epc` 停在 `ecall` 的下一条指令，所以子进程从 `fork()` 的返回点继续执行，只是返回值不同。
-- **登记临界区。** `get_pid()`、`hash_proc()`、`set_links()`、`wakeup_proc()` 压在同一段 `local_intr_save`/`local_intr_restore` 区间里。`get_pid()` 维护 `last_pid` 并在回绕到 1 前跳过已占用号，若放到临界区外，两个并发 `fork` 可能拿到同一个号，`hash_proc()` 的桶链表就会串。`set_links()` 内部会自己 `nr_process++` 并向父进程 `cptr` 链头和全局 `proc_list` 插入，所以调用处不能重复计数；`wakeup_proc()` 只改状态并入就绪队列，放在同一区间内，调度器就不会看到"已入队但 pid 还是初值"的半成品。
+- **进程层：申请与回滚。** 顺序为 PCB → 内核栈 → 地址空间 → 陷入帧 → 登记，每一步失败只回收已获得的资源。`proc->parent` 在 `copy_mm()` 之前设为当前进程，此时尚未分配 PID。`copy_thread()` 将父陷入帧复制到子进程的内核栈顶，设置 `tf->gpr.a0=0`，保留系统调用入口已经推进的 `epc`。子进程因此从同一条 `ecall` 之后继续执行，父进程则收到新 PID。
+- **登记临界区。** 在同一关中断区间内复查进程数上限，再分配 PID、加入哈希表和亲属链、设置可运行状态。`set_links()` 已递增 `nr_process`，调用方不能重复计数。当前调度器没有独立的就绪队列，而是扫描 `proc_list` 选择 `PROC_RUNNABLE` 进程；`wakeup_proc()` 负责更新状态和清除等待标志。集中登记可以避免后续调度观察到未初始化完成的 PCB。
 - **地址空间层：三种归属。** `copy_mm()` 按 `current->mm` 与 `clone_flags` 分流，三条路径的资源归属如下：
 
 | 路径 | `proc->mm` | `proc->pgdir` | `mm_count` | 释放责任 |
 | --- | --- | --- | --- | --- |
 | 内核线程（`current->mm == NULL`） | `NULL` | `boot_pgdir_pa` | 不涉及 | 不占用用户地址空间，退出时无释放动作 |
 | `CLONE_VM` | 父进程 `mm`（共享） | `PADDR(oldmm->pgdir)` | 加一 | 最后一个持有者执行 `exit_mmap` + `put_pgdir` + `mm_destroy` |
-| 普通 `fork` | 新建 `mm`（独占） | `PADDR(mm->pgdir)` | 初始为一 | 子进程 `do_exit()` 里减到 0 时释放 |
+| 普通 `fork`，包括 COW 版 | 新建 `mm`（独占） | `PADDR(mm->pgdir)` | 初始为一 | 子进程 exit 或 exec 释放此 mm 引用；COW 数据页另由页引用计数管理 |
 
 `pgdir` 一律保存物理地址，因为 `proc_run()` 直接把它写进 `satp`，中间没有再做转换的机会；这一点和 `mm->pgdir` 保存虚拟地址不同，写错在切换进程时才暴露，表现为取指失败。
 
 - **区间层：先 vma 后页。** `dup_mmap()` 按 `from->mmap_list` 顺序取 vma，`vma_create()` 复制后立刻 `insert_vma_struct()` 挂进子进程，再对整段调一次 `copy_range()`。顺序不能反：页先建、vma 后补的写法在页复制失败时无法回滚，因为调用方的 `exit_mmap()` 是按 vma 找页的，没有 vma 的页会永久泄漏。这也是第二次迭代专门改掉的地方。
-- **页表层：逐页转换与边界跳转。** `copy_range()` 沿 `[start, end)` 逐页 `get_pte(from, va, 0)`。返回值 `NULL` 表示这一个二级页表整段未映射，直接 `start = ROUNDDOWN(start, PTSIZE) + PTSIZE` 跳过 4 MiB，避免在稀疏地址空间上逐页做四次查表。叶项有效时从源表项截出 `U/R/W/X/A/D` 硬件位作为 `perm`，深拷贝路径再 `alloc_page()` + `memcpy(PGSIZE)` + `page_insert()`。目标映射一律走 `page_insert()` 而不是直接写 `*ptep`，因为引用计数和 `sfence.vma` 都由它负责。
+- **页表层：逐页复制与边界跳转。** `copy_range()` 用 `get_pte(from, va, 0)` 查询叶项，缺少下级页表时跳到下一个 `PTSIZE` 边界。当前 Sv39 的 `PTSIZE=4096×512=2 MiB`，不能沿用旧架构注释中的 4 MiB。叶项有效时提取 `U/R/W/X/A/D`；深拷贝分配新页、复制 4 KiB，再用 `page_insert()` 建映射。已有 COW 页需要单独处理：共享路径保留 COW 标记，深拷贝路径获得私有页后恢复读写权限并清除 COW。引用计数及相应的 TLB 同步由页表接口维护。
 - **失败回收：三级逆序。** `copy_range()` 内部失败只 `free_page()` 刚分配的那一页并返回；`dup_mmap()` 失败由调用方 `exit_mmap()` → `put_pgdir()` → `mm_destroy()` 拆掉已建的一半；`do_fork()` 在登记阶段失败时多一条独有的边界——地址空间已经完整复制、但临界区内发现进程数已满，此时新增的 `put_mm()` 按 `mm_count` 判断是整份释放还是只减引用。没有 `put_mm()` 时这条路径会泄漏一整份 `mm` 和它的全部物理页。
 
 **关键不变量：**
 
 1. 子进程的 `mm` 在 `do_fork()` 返回前必须是"完整可用或完全不存在"，不存在"半复制"状态被挂到 PCB 上。
 2. `mm_count` 与"持有该 `mm` 的进程数"严格相等；`copy_mm()` 的每条成功路径都对应一次之后必然发生的减一。
-3. `proc->pgdir` 只在 `copy_mm()` 里被赋值，其它函数只读。
-4. 复制期间父进程的 vma 链与页表保持稳定，由 `lock_mm()` 保证；父子 `mm` 不共用锁。
+3. `proc->pgdir` 始终保存物理地址，`mm->pgdir` 保存内核可访问的虚拟地址。创建时由 `copy_mm()` 设置，exec 和 exit 还会更新当前进程的页表根。
+4. 复制期间在 `lock_mm(oldmm)` 下遍历父进程的 VMA 与页表；新建的子 mm 有自己的锁。`CLONE_VM` 路径共享同一个 mm 及其锁。
 
 #### 最终提示词
 
-[复制用户进程完整提示词](prompts.md#cheng-fork)。下方为同一份复现规格。
+[复制用户进程完整提示词](prompt.md#功能模块三-复制用户进程)。规格按“进程创建 → mm 归属 → VMA 复制 → 页映射”分层，分别规定成功后的资源归属与失败时的释放责任。下方以基础深拷贝为主，COW 对已有标记的处理在 Challenge 中补充。
 
 ````markdown
 [PROMPT]
 
-**任务**　在 `code/kern/process/proc.c` 的 `lab5 function3` 标记中实现 `do_fork()` 和 `copy_mm()`，在 `code/kern/mm/vmm.c` 实现 `dup_mmap()`，在 `code/kern/mm/pmm.c` 实现 `copy_range()`。让用户进程经 `fork` 得到一个地址空间独立、返回值不同、并已登记到进程树和调度队列的子进程。本任务先交付逐页深拷贝的可回退基础版，写时复制留给任务五。
+**任务**　在 `code/kern/process/proc.c` 的 `lab5 function3` 标记中实现 `do_fork()` 和 `copy_mm()`，在 `code/kern/mm/vmm.c` 实现 `dup_mmap()`，在 `code/kern/mm/pmm.c` 实现 `copy_range()`。让用户进程经 `fork` 得到一个地址空间独立、返回值不同、并已登记到进程树和调度队列的子进程。本任务先交付逐页深拷贝的可回退基础版，写时复制留给后续 Challenge。
 
-**操作要求**　必须修改工程中的实际文件。保留 `lab5` 标记，把本人完成处的 `YOUR CODE` 改为 `2413921:`。`copy_range()` 的 `share` 参数必须保留：`0` 走深拷贝，`1` 留给任务五的共享路径，这样基础版能独立验收，也能一行退回。`copy_mm()` 用 `clone_flags` 区分普通 `fork` 与 `CLONE_VM`。失败路径按逆序回收，不能残留半登记的 PCB 或半复制的地址空间。
+**操作要求**　必须修改工程中的实际文件。保留 `lab5` 标记，把本人完成处的 `YOUR CODE` 改为 `2413921:`。`copy_range()` 的 `share` 参数必须保留：`0` 走深拷贝，`1` 留给 Challenge 的共享路径，这样基础版能独立验收，也能一行退回。`copy_mm()` 用 `clone_flags` 区分普通 `fork` 与 `CLONE_VM`。失败路径按逆序回收，不能残留半登记的 PCB 或半复制的地址空间。
 
 **输出要求**　说明三条地址空间路径各自的 `mm` 与 `pgdir` 归属、vma 与页的两级复制顺序、失败回滚的每一级，以及 `mm_count` 在共享和独占两种情形下的配对关系。
 
@@ -739,13 +607,13 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 
 **Post-Condition**　`[start, end)` 内源页表有效的叶项在 `to` 中都有对应映射；`share=0` 时目标持有独立物理页，`share=1` 时父子指向同一页。
 
-- **Case 1 · 缺二级页表**　`get_pte(from, start, 0)` 返回 `NULL` 表示这 4 MiB 全无映射，`start` 跳到下一个 `PTSIZE` 边界。
+- **Case 1 · 缺少下级页表**　`get_pte(from, start, 0)` 返回 `NULL` 时跳到下一个 `PTSIZE` 边界；本工程该区间大小为 2 MiB。
 - **Case 2 · 叶项无效**　`*ptep` 无 `PTE_V` 时交给 `start += PGSIZE` 继续，不建映射。
 - **Case 3 · 深拷贝（`share=0`）**　`perm` 从源页表项截出 `U/R/W/X/A/D`，`alloc_page()` 后 `memcpy()`，再 `page_insert(to, npage, start, perm)`。`page_insert()` 失败时 `free_page(npage)` 回滚本页。
-- **Case 4 · 共享（`share=1`）**　原本可写的页需要父子同时降权，见任务五。
+- **Case 4 · 共享（`share=1`）**　原本可写的页需要父子同时降权，见 COW Challenge。
 - **Case 5 · 分配失败**　返回 `-E_NO_MEM`，已建立的页由调用方的 `exit_mmap()` 回收。
 
-**Requirements**　权限位只取硬件可见的 `U/R/W/X/A/D`，页表项里的软件位（如 COW 标记）不随页复制。目标映射一律走 `page_insert()`，由它维护引用计数和 TLB，不得直接写页表项。
+**Requirements**　先提取硬件权限，再处理已有 `PTE_COW`：共享时保留该标记，深拷贝为私有页时恢复原有可写语义并移除标记。目标映射使用 `page_insert()` 维护引用计数和 TLB。基础版尚未启用 COW 时只需处理硬件权限。
 ````
 
 #### 实现迭代过程
@@ -754,7 +622,7 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 
 **问题解决策略：** 我先照 Lab4 的内核线程路径把 `do_fork()` 的顺序固定下来（PCB → 内核栈 → 地址空间 → 现场 → 登记），再往 `copy_mm()` 里加用户地址空间分支。初版只写了 `mm_create()`/`setup_pgdir()`/`dup_mmap()` 的主干，失败回滚只回收了内核栈和 PCB，漏掉了"地址空间已经复制但登记失败"这条路径。
 
-**遇到的问题：** 内核线程路径下 `alloc_proc()` 把 `pgdir` 初始化为 `NULL`，如果 `copy_mm()` 不显式设成 `boot_pgdir_pa`，`proc_run()` 切 `satp` 时会写进非法值。另外这个工程的 `bool` 是 `typedef long long`，没有 `true`/`false` 常量，`copy_range()` 的 `share` 实参只能传 `1`/`0`。
+**遇到的问题：** 内核线程没有用户 mm，但仍需要有效的内核页表根；若把空 mm 误解为页表根也可为空，`proc_run()` 就会给 `satp` 传入非法值。当前 `alloc_proc()` 和 `copy_mm()` 的内核线程分支均使用 `boot_pgdir_pa`。此外，工程的 `bool` 是整数 typedef，没有 `true`/`false` 常量，`share` 实参使用 `1`/`0`。
 
 **最终结果：** 补上 `put_mm()` 后，`do_fork()` 的四条失败路径都能回到干净状态；`copy_mm()` 三条路径各自设好 `mm` 与 `pgdir`。
 
@@ -762,15 +630,17 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 
 **问题解决策略：** 早期版本的 `dup_mmap()` 是先按页复制再补 vma。改成一外层遍历 vma、每个区间调一次 `copy_range()`：vma 先建立，页复制失败时调用方的 `exit_mmap()` 才能按 vma 找到并回收这些页。
 
-**最终结果：** `proc.c`、`vmm.c`、`pmm.c` 对象用 `zig cc` 编译通过，无新增警告。`forktest`/`forktree` 的整机运行依赖模块二的 `load_icode()`、U 态返回和 `do_wait()`，见 5.4。
+**最终结果：** `proc.c`、`vmm.c`、`pmm.c` 对象用 `zig cc` 编译通过，无新增警告。`forktest`/`forktree` 的整机运行依赖模块二的 `load_icode()`、U 态返回和 `do_wait()`，见 5.2。
 
 ##### 第三次迭代
 
-**问题解决策略：** 前两版只把"成功路径"和"分配失败"走过一遍，剩下的边界是"地址空间复制成功、但登记阶段才发现进程数已满"。这条路径要构造 `nr_process` 恰好在 `MAX_PROCESS - 1` 的现场才会进入，平时跑不出来，所以我在宿主测试里直接把计数置到边界再调 `do_fork()`。
+**问题解决策略：** 将进程数上限的入口拒绝和登记前复查分别写入规格，后一分支失败时必须回收已经准备好的地址空间。入口计数为 `MAX_PROCESS-1` 时，正常创建一个子进程后恰好达到上限，并不等于触发登记失败；验证复查失败需要单独构造该阶段的计数变化或测试注入条件，不能把普通边界运行当成已覆盖这一分支。
 
-**遇到的问题：** 最初把上限判断只放在函数入口，认为 `set_links()` 之前的检查足以拦住超额。但 `set_links()` 自己会 `nr_process++`，入口检查通过并不等于登记后仍在限内；而且判断与写入不在同一临界区时，这两步之间可能被中断打断，计数已被别处的 `do_exit()` 改动。另外这条路径上地址空间已经完整复制，只回收内核栈和 PCB 会漏掉一整份 `mm`。
+**遇到的问题：** 入口上限检查与最终登记之间还包含资源申请和复制，所以实现还保留了登记前的临界区复查，并需要为复查失败提供完整回滚。`nr_process` 在 `set_links()` 中增加，在 `remove_links()` 中减少；`do_exit()` 只把进程变为僵尸，并不立即减计数。这条失败路径已完成地址空间复制，只回收栈和 PCB 会泄漏 mm。
 
 **最终结果：** 上限复查改到临界区内、`get_pid()` 之前，与 `hash_proc()`/`set_links()` 共享同一段不可中断区间；失败时新增的 `put_mm()` 先按 `mm_count` 处理地址空间，再走 `put_kstack()` 和 `kfree(proc)`。四条失败路径现在都能回到"没有这个进程"的状态。
+
+**关键改进：** 登记只做一次，VMA 先于页映射建立，未登记进程的资源也有完整回收路径。整合后的运行结果见第五章。
 
 ### 功能模块四：退出、让出与终止
 
@@ -798,7 +668,7 @@ void interrupt_handler(struct trapframe *tf);
 
 #### 最终提示词
 
-[退出、让出与终止完整提示词](prompts.md#yang-process-control)。下方为同一份复现规格。
+[退出、让出与终止完整提示词](prompt.md#功能模块四退出让出与终止)。规格围绕状态发布和回收时机编写：exit 要先处理用户 mm 再发布僵尸状态；kill 只提出退出请求；wait 与 Trap 返回路径负责在各自检查点响应。唤醒条件使用 PCB 状态与等待标志，避免把所有睡眠都视为可中断等待。
 
 ````markdown
 [PROMPT]
@@ -868,29 +738,31 @@ void interrupt_handler(struct trapframe *tf);
 
 **问题解决策略：** 我从 `spin` 反查了调度时机。子进程的忙循环不会自己调用 `yield()`，所以将时钟重装和计数保留在中断路径，并设置 `need_resched`，实际切换沿用用户态返回前的检查。退出处理按用户地址空间处置、进程状态发布、最后回收这三个动作核对了顺序。
 
-**最终结果：** `proc.c`、`trap.c` 对象重新编译成功；宿主测试检查了 `yield`、`kill` 的错误分支、可中断等待唤醒、孤儿转交、最后一个 `mm` 引用释放及共享 `mm` 保留。真正的 `exit` 与 `waitpid`、`spin`、`waitkill` 仍需用整合后的内核复验。
+**阶段结果：** `proc.c`、`trap.c` 对象编译通过；已有宿主检查覆盖 yield、kill 的错误分支、等待唤醒、孤儿转交和 mm 引用释放。合入启动、fork 和 wait 后，exit、yield、spin 通过课程评分，waitkill 的终止与托管结果见第五章。
+
+**关键改进：** 用 `need_resched` 统一主动让出与时钟调度请求；用 `PF_EXITING` 区分终止请求和实际退出；保持退出与最终回收的分工。
 
 ### Challenge：写时复制
 
 **负责人：** 2413921-程子涵
 
-`fork` 不再复制物理页，父子共享同一份只读映射，谁先写谁付复制成本。设计上要回答四个问题：怎么认出"这是 COW 页"、引用计数怎么记账、权限和 TLB 怎么保持一致、以及哪些情况不能当成 COW 处理。
+启用 COW 后，`fork` 先为父子建立指向同一物理页的只读映射，写入时再按需复制。父子各有页表和 VMA，因此逻辑上仍是独立地址空间。实现需要同时维护 COW 标记、页引用计数、写权限与 TLB，并拒绝原本不允许写的访问。
 
 #### 设计
 
-**用什么标记 COW 页。** Sv39 的 bit 8–9 是 RSW，硬件不解释，`mmu.h` 原本就把这两位留作 `PTE_SOFT`。取 bit 8 作 `PTE_COW`（`0x100`），与 `V/R/W/X/U/G/A/D` 完全不重叠，`copy_range()` 复制权限位时也不带它。这样"共享且只读"和"本来就只读"在页表项上可以区分：代码段和常量区没有 `PTE_COW`，收到写请求就该按越权处理，而不是悄悄给一份可写副本。
+**COW 标记。** Sv39 的 bit 8–9 是 RSW，`mmu.h` 用 `PTE_SOFT` 表示这两位。我们取 bit 8 作 `PTE_COW`（`0x100`），不占用硬件权限位。`copy_range()` 先提取硬件权限，再显式处理 COW 状态：可写页在共享时降权并加标记，已经是 COW 的页再次 fork 时保留标记，深拷贝已有 COW 页则恢复私有页的读写权限。原只读页不加标记，写入仍按权限错误处理。
 
 **引用计数不变量。** 实现依赖三条：
 
-1. `page_ref(page)` 等于**映射这一页的页表项数**。共享页在 `fork` 后为 2；`page_insert()` 增一、`page_remove()` 减一，`exit_mmap()` 逐页 `page_remove()` 就够，回收路径不需要为 COW 做任何特殊处理。
-2. 带 `PTE_COW` 的页若 `page_ref == 1`，说明共享方已经退出，此时不必复制，把写权限直接还回去。
-3. `page_ref > 1` 时，任何进程都不能拿到带 `PTE_W` 的映射。
+1. 对本实验由页表接口管理的用户数据页，`page_ref(page)` 记录用户叶映射引用。新建映射增加引用，撤销映射减少引用；同一页在原地址重插以修改权限，净引用数不变。内核直接映射别名不计入这一用户页引用模型。
+2. COW 页若 `page_ref==1`，表示只剩当前用户映射。其他共享者可能退出、exec 或已经写入分离，此时可以就地恢复写权限。
+3. 同一物理页若仍被多个 COW 映射共享，这些映射都必须保持不可写。原本只读的共享页则始终只读，不经过恢复写权限的分支。
 
-**权限与 TLB。** 降权必须父子两侧都做——只降一侧，另一侧仍能直接写入，写隔离立刻失效。降权用 `perm = (perm & ~(PTE_W | PTE_D)) | PTE_COW` 重建表项，同时清 `PTE_D`，因为脏位代表"私有可写且已被写过"，共享只读页不该带。每次改页表项都要同步 TLB：原地改 `*ptep` 的地方显式 `tlb_invalidate()`，走 `page_insert()` 的地方由它内部的 `sfence.vma` 负责。否则旧的可写映射可能还留在 TLB 里，写缺页根本不会发生。
+**权限与 TLB。** 共享原可写页时，父子映射都必须清除写权限。实现用 `perm = (perm & ~(PTE_W | PTE_D)) | PTE_COW` 重建表项，同时清 D 位；其中 `PTE_D` 表示脏状态，不表示页面是否私有，COW 身份必须由软件标记单独记录。原地改 PTE 后调用 `tlb_invalidate()`，通过 `page_insert()` 修改时使用其内部的 `sfence.vma`，防止处理器继续使用旧的可写转换。
 
 **RISC‑V 的 R/W 约束。** 硬件要求 `W=1` 时 `R=1`，所以 `ref==1` 就地恢复写权限时是 `*ptep | PTE_R | PTE_W`，不能只置 `W`。
 
-**降权失败也能自愈。** 先降父进程再降子进程。中途 `page_insert()` 失败时，父页处于"带 `PTE_COW` 且 `page_ref == 1`"的状态，下一次写缺页正好命中 `ref==1` 分支就地恢复写权限，不会把父进程永久锁成只读。
+**共享建立失败后的状态。** 先修改父映射，再建立子映射。若后续失败，调用方回收已建子映射，父映射可保留只读 COW 状态。原来只有父进程持有的页会回到引用数 1，下次写时就地恢复；若还有其他共享者，则继续遵循正常 COW 分离规则。
 
 #### 关键路径
 
@@ -898,16 +770,19 @@ void interrupt_handler(struct trapframe *tf);
 
 ```c
 const uint32_t perm_mask = PTE_U | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D;
-uint32_t perm = *ptep & perm_mask;          // 只取硬件位，软件位不随页复制
+uint32_t perm = *ptep & perm_mask;
+if (*ptep & PTE_COW) {
+    perm |= PTE_COW;                         // 已经降权的页再次 fork，必须保留标记
+}
 
 if (perm & PTE_W) {                          // 只有原本可写的页才降权
     perm = (perm & ~(PTE_W | PTE_D)) | PTE_COW;
-    page_insert(from, page, start, perm);    // 父：原地降权，引用仍为 1
+    page_insert(from, page, start, perm);    // 父：原地降权，净引用数不变
 }
-page_insert(to, page, start, perm);          // 子：建立共享，引用加到 2
+page_insert(to, page, start, perm);          // 子：新增一份用户映射引用
 ```
 
-处理写缺页（`do_cow_pgfault()`，省略了返回值的错误分支）：
+上段展示成功路径，实际实现检查两次插入的返回值；`share=0` 深拷贝已有 COW 页时不带 COW 标记，而是恢复 `R/W/D` 后映射新页。处理写缺页的主要逻辑如下：
 
 ```c
 if (mm == NULL || mm->pgdir == NULL)              return -E_INVAL;
@@ -920,33 +795,55 @@ if (ptep == NULL || !(*ptep & PTE_V)
     || !(*ptep & PTE_COW) || (*ptep & PTE_W))     return -E_INVAL;  // 不是本函数的事
 
 page = pte2page(*ptep);
-if (page_ref(page) == 1) {                        // 共享方已退出
+if (page_ref(page) == 1) {                        // 只剩当前映射
     *ptep = (*ptep | PTE_R | PTE_W) & ~(PTE_COW | PTE_D);
     tlb_invalidate(mm->pgdir, la);                // 原地改表项，必须自己刷 TLB
-    ++pgfault_num;
+    ++pgfault_num;                               // 包括就地恢复，不等于复制次数
     return 0;                                     // 不分配、不复制
 }
+if (page_ref(page) <= 0) return -E_INVAL;
 npage = alloc_page();                             // 以下为 ref > 1
+if (npage == NULL) return -E_NO_MEM;
 memcpy(page2kva(npage), page2kva(page), PGSIZE);
 perm = (*ptep & (PTE_U | PTE_X)) | PTE_R | PTE_W;
-page_insert(mm->pgdir, npage, la, perm);          // 摘旧映射：共享页引用减一
+if (page_insert(mm->pgdir, npage, la, perm) != 0) {
+    free_page(npage);
+    return -E_NO_MEM;
+}                                               // 替换旧映射：原共享页引用减一
 ++pgfault_num;
 return 0;
 ```
 
-两段代码合起来正好回答开头那四个问题：`PTE_COW` 解决"怎么认"，`page_ref` 与 `page_insert()` 的成对调用解决"怎么记账"，降权两侧同步加 `tlb_invalidate()`/`sfence.vma` 解决"怎么保持一致"，三段前置校验（地址、vma、表项）解决"哪些不能当 COW"。
+Trap 分支仅在 `do_cow_pgfault()` 返回 0 时恢复执行，且不推进 `epc`。`pgfault_num` 在复制和就地恢复两条成功路径中都会增加，wait 写回前主动调用修复函数也会增加它，因此它不能直接当作“实际复制物理页次数”。
 
 #### 状态转换
 
-| 状态 | 父 PTE | 子 PTE | 原页 `page_ref` | 触发条件与处理 |
-| --- | --- | --- | --- | --- |
-| S0 私有可写 | `R\|W\|U` | 不存在 | 1 | `fork` 之前的普通用户页 |
-| S1 只读共享 | `R\|U\|COW` | `R\|U\|COW` | 2 | `copy_range(share=1)` 两侧降权 |
-| S2 子进程已复制 | `R\|U\|COW` | `R\|W\|U` | 1 | 子进程写缺页，`ref>1` 分支分配新页 |
-| S3 父进程已复制 | `R\|W\|U` | — | 父独占 | 父进程写缺页，子已退出时走 `ref==1`，不复制 |
-| S4 一方退出 | 不变 | 撤销 | 减一 | `exit_mmap()` → `page_remove()` |
+下表省略 V/A/D 等位，描述从一个私有可写页开始的状态：
 
-只读页（代码段、常量区）不进入 S1：`copy_range()` 只对原本带 `PTE_W` 的页降权，其余保持原权限父子共读，因此它们的写请求始终是越权，不会被 COW 逻辑吞掉。
+| 状态或转换 | 父映射 | 子映射 | 引用变化与处理 |
+| --- | --- | --- | --- |
+| S0：fork 前 | 原页 `R/W/U` | 无 | 原页引用为 1。 |
+| S0 → S1：fork 成功 | 原页 `R/U/COW` | 原页 `R/U/COW` | 原页引用从 1 变为 2。 |
+| S1 → S2：子先写 | 原页 `R/U/COW` | 新页 `R/W/U` | 子复制后，原页与新页引用各为 1。 |
+| S2 → S3：父再写 | 原页 `R/W/U` | 新页 `R/W/U` | 父走 `ref==1` 就地恢复，无须再次复制；两页内容独立。 |
+| S1 → S4：子先退出或 exec | 原页 `R/U/COW` | 原映射撤销 | 原页引用减到 1；父下次写就地恢复。 |
+| 再次 fork | 已有 COW 标记保留 | 新映射也带 COW | 原页引用由 n 增到 n+1，任一写者仍按当前引用决定是否复制。 |
+| 撤销最后一份映射 | 无 | 无 | 引用减到 0，由撤销映射路径释放物理页。 |
+
+```mermaid
+stateDiagram-v2
+    [*] --> PrivateWritable
+    PrivateWritable --> SharedCOW: fork 并降权
+    SharedCOW --> SharedCOW: 再次 fork 并增加引用
+    SharedCOW --> PrivateWritable: 当前写者复制到新页
+    SharedCOW --> ExclusiveCOW: 其他共享者分离或撤销
+    ExclusiveCOW --> PrivateWritable: 写入时原地恢复权限
+    ExclusiveCOW --> Released: 撤销最后映射
+    PrivateWritable --> Released: 撤销最后映射
+    Released --> [*]
+```
+
+图中状态描述当前映射；共享页上某一方复制后，其他映射继续按原页剩余引用数保持共享或独占 COW。原本只读且无 COW 标记的页不进入这组写权限转换，始终只读共享。
 
 #### 边界情况
 
@@ -956,34 +853,37 @@ return 0;
 | 父先写、子后写 | 父复制后原页引用降到 1，子再写走 `ref==1` 就地恢复 | 复制时 `page_insert()` 摘掉父的旧映射 |
 | 子先退出、父后写 | 子 `exit_mmap()` 逐页 `page_remove()` 后引用归 1，父不必复制 | 回收路径不为 COW 特判 |
 | 同一页连续写多次 | 第一次复制，之后直接命中可写映射，`pgfault_num` 只加一 | 新页 `perm` 带 `PTE_W` |
-| 一次 `memset` 跨 3 页 | 每页各触发一次独立缺页 | 写保护粒度是页，不是区间 |
+| 一次 `memset` 跨多个页 | 每个尚未恢复可写的 COW 页分别处理 | 写保护粒度是页；具体次数还取决于对齐及此前的访问 |
 | 写代码段或常量区 | `vma` 无 `VM_WRITE`，`do_cow_pgfault()` 返回 `-E_INVAL`，按越权处理 | 只读页从未打 `PTE_COW` |
-| `waitpid(&code)` 写回退出码 | S 态写缺页同样交给 `do_cow_pgfault()` | `copy_to_user()` 会写共享页 |
-| `fork` 后再 `fork`（孙进程） | 同一页被三方共享，`page_ref == 3`；任一方写后各自持有独立页 | `page_insert()` 每次都累加引用 |
-| 内核线程（`CLONE_VM`） | 不进入 `copy_range()`，页表仍是内核页表，没有 COW 语义 | 用户 `fork` 传 `clone_flags = 0` |
+| `waitpid(pid, &code)` 写回 | 当前 wait 实现预先检查并私有化所需页；一般 S 态写缺页也接入 COW | 既避免改到共享物理页，也能在分配失败时保留僵尸 |
+| `fork` 后再 `fork` | 原页可由多方共享，已有 COW 标记必须继承；每个写者只分离自己的映射 | 共享复制增加引用，其余映射仍可能继续共享原页 |
+| 空 mm 的内核线程 | 直接沿用内核页表，不进入 `copy_range()` | `current->mm==NULL` 优先分流 |
+| 用户 mm 的 `CLONE_VM` | 共享同一个 mm 和页表，不创建 COW 隔离 | 与普通用户 fork 的 `clone_flags=0` 语义不同 |
 
 #### 与 Dirty COW 的关系
 
-CVE-2016-5195 的成因是在 `get_user_pages()` 处理只读私有映射的 `FOLL_WRITE` 请求时，反复重试把 `PTE_W` 直接写进了已经共享的页表项，绕过了 COW 的复制判定，于是用户能改到本不该改的只读文件映射。本实验没有 page cache、没有文件映射、也没有 `get_user_pages()`，结构上不具备那条路径。但两者防的是同一件事：**写权限必须由"这一页是否被多方共享"决定，而不能由调用者的写意图决定。** 本实现在 `do_cow_pgfault()` 里先查引用计数再决定复制还是原地恢复，并且让 `copy_to_user()` 这种"内核代表用户写"的 S 态路径也走同一判断，就是为了不留"某条路径能绕过共享检查"的口子。
+Dirty COW（CVE-2016-5195）发生在 Linux 对私有只读映射的 COW 处理与页面失效之间的竞态。相关取页流程在重试时丢失写请求语义，可能重新取得未正确私有化的文件缓存页；历史修复用 `FOLL_COW` 记录已完成的 COW，并检查当前页表状态。依据见 [Dirty COW 项目说明](https://dirtycow.ninja/) 与 [漏洞分析及历史修复说明](https://github.com/dirtycow/dirtycow.github.io/wiki/VulnerabilityDetails)。
 
-适用边界也要说清楚：写保护只在**页粒度**成立，同一页内的不同变量无法各自 COW，写一个字节就会复制整页；`mmap` 共享映射、大页和 DMA 缓冲都不在本实现的覆盖范围；`ref==1` 的就地恢复依赖"引用计数严格等于映射数"，一旦某条路径漏了 `page_remove()`，这里就会误判成独占并改出脏数据。
+本实验没有文件缓存、文件映射、`madvise()` 或 `get_user_pages()`，因此未复现 Linux 原漏洞。可以对照的错误是：在临时测试版本中，让内核通过 `page2kva()` 直接改共享物理页，或只恢复写权限而不分离共享页，再检查另一进程的数据是否被改动。这属于同类隔离错误的模拟方案；现有材料没有保存该故障注入的完整执行记录，不能写成已复现 Dirty COW。实际修复原则是先检查 VMA 写权限和 COW 标记，再依据引用计数分离映射，内核代用户写回也遵守同一规则。
+
+本实现的写保护粒度为 4 KiB。一次字节写也可能复制整页；原只读 VMA 即使独占也不能恢复写权限。文件共享映射、大页、DMA 和多核并发不在当前覆盖范围。引用计数偏小可能把共享页误判为独占，偏大则可能造成额外复制或泄漏；因此引用计数必须与映射操作配对，不能只靠一个只读 PTE 证明隔离正确。
 
 #### 成本与取舍
 
 COW 不是"免费"，它把成本从 `fork` 挪到了第一次写。把两条路径的开销拆开看：
 
-| 环节 | 深拷贝（任务四的基础版） | 写时复制（本任务） |
+| 环节 | 深拷贝（模块三基础版） | 写时复制（本任务） |
 | --- | --- | --- |
 | `fork` 时每页 | `alloc_page()` + `memcpy(4 KiB)` + `page_insert()` | `page_insert()` 两次（父降权、子建映射） |
 | `fork` 时的页表 | 需要为目标新建二、三级页表项 | 同样需要，页表本身不能共享 |
 | 父页权限 | 不变 | 变成只读带 `PTE_COW`，多一次 TLB 失效 |
-| 第一次写某页 | 直接写入，无额外陷入 | 一次写缺页陷入 + `alloc_page()` + 整页 `memcpy` |
-| 子进程只读不写 | 白白复制了整份地址空间 | 零复制，物理页数不增长 |
-| 子进程立刻 `exec` | 复制的页全部丢弃 | 只丢弃页表，物理页从未复制 |
+| 第一次写某页 | 直接写入 | 处理 COW；引用大于 1 时分配并复制，等于 1 时原地恢复 |
+| 子进程只读不写 | 仍复制全部已有用户页 | 不复制用户数据页，但仍分配子进程的页表、内核栈和元数据 |
+| 子进程很快 exec | 为旧映像复制的页随后撤销 | 撤销旧映射并减少引用，可避免大部分旧数据页复制；exec 仍需建立新映像 |
 
-由此得到的取舍是：`fork` 的成本从"与地址空间大小成正比"降到"与页表大小成正比"，但有写入倾向的进程会在一段时间内连续触发缺页，把成本补回来。用户 `fork` 之后往往紧接着 `exec`（本实验的 `forktest`、`forktree` 就是"复制后立刻替换映像"或"复制后少量写"的形态），这正是 COW 获益最大的场景。本任务没有做页表共享和反向映射，`ref==1` 的判定完全依赖"引用计数等于映射数"这一条不变量，宁可多复制一次也不做模糊判断。
+两种实现都要遍历 VMA 和已有叶映射，当前 `copy_range()` 还会逐页查询；COW 的主要收益是省去 fork 时的物理数据页分配和整页复制，不能据此声称遍历复杂度已经降为常数。本实验的 forktest 是连续创建子进程后退出，forktree 是递归创建并打印，两者均不调用 exec；它们主要验证创建、调度及回收。fork 后很快 exec 是 COW 的一般受益场景，不能写成这两个用例的行为。
 
-上表是结构上的对比，本阶段**没有实测数据**：`fork` 耗时与缺页次数要等整机可运行后，用 `forktest` 连做 32 次 `fork` 的耗时与 `pgfault_num` 增量一起记录，定稿时补进 5.4。
+现有记录支持功能正确性和资源回收结论，尚无统一测量条件下的 fork 耗时或 COW 处理次数对比，因此不报告加速比。若补测，应分别记录数据页复制次数、就地恢复次数和总耗时，不能把 `pgfault_num` 直接当作复制次数。
 
 #### 测试用例
 
@@ -991,7 +891,7 @@ COW 不是"免费"，它把成本从 `fork` 挪到了第一次写。把两条路
 | --- | --- | --- |
 | `make run-nox-cowtest` | 继承可见性、写私有化、写隔离、跨 3 页写入 | 子进程 `value=2222`、父进程 `value=1111`，`cowtest pass.` |
 | `make run-nox-forktest` | 连续 `fork` 32 次、父子返回值、`wait` 回收 | 32 行 `I am child n`，最后 `forktest pass.` |
-| `make run-nox-forktree` | 多层 `fork`、进程树登记、调度 | 打印 1+2+4+8 个进程的路径串，无 panic |
+| `make run-nox-forktree` | 多层 `fork`、进程树登记、调度 | 当前 `DEPTH=4`，含根节点共 1+2+4+8+16=31 条路径，顺序可交错 |
 | 写代码段 | 只读区没有 `PTE_COW` | 打印现场后进程被 `-E_KILLED` 结束，内核不崩 |
 | `waitpid(&code)` 写回 | 退出码写回时该页仍是共享页 | 内核写缺页被正确私有化，退出码正确 |
 
@@ -1011,18 +911,26 @@ COW 不是"免费"，它把成本从 `fork` 挪到了第一次写。把两条路
 
 **问题解决策略：** 第一版的降权是对区间内所有有效页统一改 `perm`，不分原本是否可写。
 
-**遇到的问题：** 这样代码段和常量区也会带上 `PTE_COW`。当前它们在 vma 里没有 `VM_WRITE`，越权写会被前置校验拦住；但只要有别的模块把某个段错标成 `VM_WRITE`，越权写就会掉进 `do_cow_pgfault()` 变成"悄悄给一份可写副本"，错误被吞掉且很难查。第二个隐患是降权失败的处理：如果只降了父进程、`page_insert(to, ...)` 就失败，父进程会一直停在只读状态。
+**遇到的问题：** 统一打标记会让代码段和常量区也带上 `PTE_COW`。VMA 写权限检查虽然仍能拒绝这些写入，但标记已经不能准确表示“原本可写、因 COW 暂时降权”，不同层次的权限含义出现混淆。另一个需要明确的边界是，父映射降权后若子映射建立失败，父进程仍须保留一条合法的恢复路径。
 
-**最终结果：** 降权条件收紧为 `perm & PTE_W`，只读页父子共读、不打标记；降权顺序定为先父后子，中途失败时父页停在"带 `PTE_COW` 且 `page_ref == 1`"，下一次写缺页正好命中 `ref==1` 分支就地恢复写权限，失败也能自愈。另外把 `++pgfault_num` 放在两条成功分支里，便于用计数核对"同一页只复制一次"。
+**阶段结果：** 可写页降权与原只读页共享分开处理；后续建立子映射失败时，父页仍保持合法 COW 状态。两条成功修复分支均增加 `pgfault_num`，便于观察处理是否发生；复制次数需要另行区分。此版还没有覆盖已经带 COW 标记的页再次 fork，下一轮继续修正。
+
+##### 第三次迭代：重复 fork 的标记继承
+
+**遇到的问题：** 已经降为只读的 COW 页再次 fork 时，硬件权限掩码会滤掉软件标记，而该页又不再带 W 位，无法重新进入可写页降权分支。新进程第一次写栈时就会被当成不可恢复缺页。相反，把已有 COW 页深拷贝为私有页时若仍只读，也会丢失原本的可写语义。
+
+**问题解决策略：** 共享复制显式保留源 PTE 的 COW 标记；深拷贝则恢复私有页的 R/W/D 并去掉标记。规格增加“再次 fork 已有 COW 页”和“深拷贝 COW 页”两种 Case，避免只检查第一次父子共享。
+
+**最终结果与关键改进：** 当前代码已包含这两条分支；联调修复记录保存了对应补充检查，现有 cowtest 截图展示父子写隔离。只读保护、S 态写回、再次 fork 和引用回收分别检查，`pgfault_num` 仅作为成功处理次数使用。
 
 #### 最终提示词
 
-[COW Challenge 完整提示词](prompts.md#cheng-cow)。下方为同一份复现规格。
+[COW Challenge 完整提示词](prompt.md#challenge--写时复制)。规格以“哪些页允许恢复写权限”为起点，再规定引用为 1 和大于 1 的处理、失败后的映射状态与 TLB 更新。下方结合整合修正补充了已有 COW 标记继承的要求。
 
 ````markdown
 [PROMPT]
 
-**任务**　在任务四的基础上把 `fork` 改成写时复制。新增 `do_cow_pgfault()` 处理写缺页，在 `code/kern/trap/trap.c` 的 `exception_handler()` 中接入用户态和内核态的写缺页分支，并把 `copy_range()` 的共享路径接上：父子共享同一物理页、同时降为只读并打 COW 标记。
+**任务**　在模块三普通 fork 的基础上实现写时复制。新增 `do_cow_pgfault()` 处理写缺页，在 `code/kern/trap/trap.c` 的 `exception_handler()` 中接入用户态和内核态的写缺页分支，并把 `copy_range()` 的共享路径接上：父子共享同一物理页、同时降为只读并打 COW 标记。
 
 **操作要求**　必须修改工程中的实际文件。新增的 `PTE_COW` 只能占用 RSW 位，不得动硬件位。降权必须父子两侧都做。`do_cow_pgfault()` 只在能确认是 COW 页时返回 0，其余情况返回负值让原异常路径继续，不能把越权写当成可恢复缺页吞掉。改页表后必须同步 TLB。保留 `page_insert()`、`page_remove()`、`exit_mmap()` 的既有语义，回收路径不为 COW 特判。
 
@@ -1054,7 +962,7 @@ COW 不是"免费"，它把成本从 `fork` 挪到了第一次写。把两条路
 
 **Pre-Condition**　Sv39 页表项的 bit 8–9 是 RSW，硬件不解释。
 
-**Post-Condition**　`PTE_COW` 取 bit 8（`0x100`），与 `PTE_SOFT`（`0x300`）掩码一致，不与 `V/R/W/X/U/G/A/D` 冲突；`copy_range()` 复制权限位时不含该位。
+**Post-Condition**　`PTE_COW` 取 bit 8（`0x100`），位于 `PTE_SOFT`（`0x300`）内，不与硬件权限冲突；复制映射时将该软件状态与硬件权限分开处理。
 
 - **Case 1 · 与硬件位共存**　降权时 `perm = (perm & ~(PTE_W | PTE_D)) | PTE_COW`，只清写位和脏位。
 - **Case 2 · 与 `page_insert()` 交互**　`page_insert()` 用 `pte_create(page2ppn(page), perm)` 重建表项，`perm` 中带上 `PTE_COW` 才能保留标记。
@@ -1065,11 +973,12 @@ COW 不是"免费"，它把成本从 `fork` 挪到了第一次写。把两条路
 
 **Pre-Condition**　`share=1`，源叶项有效。
 
-**Post-Condition**　原本可写的页在父子两侧都变成"只读 + COW"，`page_ref` 为 2；原本只读的页保持原权限，父子共读且不打 COW 标记。
+**Post-Condition**　原可写页在父子两侧都变为只读 COW，新建子映射使引用数增加一；原 COW 页继续保留标记；原只读页保持只读且不增加 COW 标记。
 
-- **Case 1 · 可写页降权**　先 `page_insert(from, page, start, perm)` 把父进程改只读，再 `page_insert(to, page, start, perm)` 建立子进程映射，第二次插入把引用加到 2。
-- **Case 2 · 只读页共读**　`perm` 无 `PTE_W` 时不降权、不打 COW，两侧直接共享；写这种页仍按越权处理。
-- **Case 3 · 降权中途失败**　父页留在"只读 COW 且引用为 1"，下一次写缺页在 `do_cow_pgfault()` 中走 `ref==1` 分支就地恢复写权限，失败可自愈。
+- **Case 1 · 可写页降权**　先修改父映射的权限，再建立子映射；前者净引用不变，后者增加一份引用。
+- **Case 2 · 已有 COW 页**　源项有 `PTE_COW` 时，共享路径保留标记；深拷贝路径建立可写私有页，不继承标记。
+- **Case 3 · 原只读页**　源项既无 W 也无 COW 时保持原权限，不将其变为可恢复写入的页。
+- **Case 4 · 建立共享失败**　返回错误并由调用方撤销已建子映射；父页保留合法 COW 状态，下次写时依据剩余引用数决定是否复制。
 
 **Requirements**　降权必须在父子两侧都做。只降一侧会让另一方直接写入共享页，写隔离失效。
 
@@ -1169,7 +1078,7 @@ info registers pc sp
 | 执行首个 sret 前 | `sepc=0x800020`，`sscratch=0xffffffffc04b8000` | 保存了下一次进入内核使用的栈地址。该地址是这次分配的结果，不写进实现。 |
 | 执行首个 sret 后 | `pc=0x800020`，`sp=0x80000000` | CPU 从用户入口开始，随后能执行用户库和 main。 |
 
-【此处应放置截图：按上述两个终端的命令启动 hello 调试，在 GDB 读取首次用户 trapframe，并停在 `sret` 前后执行寄存器查看，截取 PID 2、`mm_count=1`、入口 `0x800020`、用户栈 `0x80000000`、非零内核栈锚点及单步后 PC 到用户入口的输出。】
+上述首次返回数值来自已有调试记录，目前 `images/` 中没有对应截图。下方保留的两张 getpid 截图能够证明后续用户系统调用的进入与返回；它们与首次进入用户态属于不同观察点。
 
 接着观察一次 getpid。当前 hello 的 `sys_getpid()` 中，`ecall` 位于 `0x800092`，下一条指令在 `0x800096`。这个地址可在另一个终端用 `riscv64-unknown-elf-objdump -d --disassemble=sys_getpid code/obj/__user_hello.out` 核对，不把它作为不同版本都固定不变的地址。
 
@@ -1234,7 +1143,7 @@ info registers pc sp a0
 
 上次实验关注的虚拟地址到物理地址转换属于 guest 地址空间的解释，和指令翻译有不同的输入输出。但被执行的访存指令同样经过 TCG，生成的宿主代码再结合软件 TLB/SoftMMU 完成访存。因此两次实验都涉及动态翻译，观察点分别落在访存地址解释与异常/返回语义上。
 
-当前已经保留的是客体单步记录和源码核对。宿主侧需要能调试 x86-64 的 GDB；我当前 PATH 中只有 RISC-V 交叉 GDB，执行 `set architecture i386:x86-64` 会提示不支持。源码目录里的 `riscv64-softmmu/qemu-system-riscv64` 带 debug_info，而 `/usr/local/bin` 下安装的 QEMU 没有符号。全组补录宿主侧画面时应使用前者，下面保留操作位置，不把尚未取得的宿主断点画面写成已有结果。
+当前保留的是客体单步记录和源码核对，宿主侧断点观察尚缺完整记录。此前尝试用 RISC-V 交叉 GDB 设置 `i386:x86-64` 架构时提示不支持，说明它不能替代宿主 GDB。源码目录中的 `riscv64-softmmu/qemu-system-riscv64` 带 debug_info，安装版未保留相应符号；补录时需要支持宿主架构的 GDB 和带符号的 QEMU。
 
 宿主终端在 `code/` 下运行：
 
@@ -1258,7 +1167,18 @@ continue
 
 ecall 需要核对原 `env->priv`、异常编号、委托路径及新的 PC；sret 需要核对 `env->sepc`、`env->mstatus` 的 SPP/SPIE/SIE 和调用后的 `env->priv`。翻译期则可在上述 `trans_ecall/trans_sret` 的源码行设置断点，同时检查本次执行是否命中了已有翻译块。
 
-【此处应放置截图：在具备 x86-64 GDB 的环境按本节命令启动带符号的 QEMU；客体分别停在 ecall、sret 前，宿主命中 `helper_raise_exception`、`riscv_cpu_do_interrupt`、`helper_sret`，截取原特权级、sepc、状态位和切换后的特权级，并与客体 PC/返回值画面对照。此项补录宿主侧断点画面。】
+因此，本节完成了用户系统调用的客体观察、QEMU 源码分析和宿主调试步骤整理，尚不能据此认定双重 GDB 的宿主断点部分已经完成。缺少的材料是三个运行期函数的命中记录，以及切换前后 `env->priv`、`env->sepc` 和状态位的实际值。
+
+#### 调试中借助 AI 解决的问题
+
+| 场景 | 排查思路与提示词调整 | 核对方式 |
+| --- | --- | --- |
+| 用户库断点找不到源文件，`break syscall` 却停在内核 | 先检查 GDB 已加载的符号。提示词需提供 Makefile 的嵌入规则，明确区分内核 ELF 与用户 ELF；加载 hello 符号前保存内核 syscall 地址。 | 加载用户符号后，结合反汇编定位用户 ecall，避免仅凭同名函数判断位置。 |
+| 单步 ecall 后两套栈的数值看似对调 | 提示词需同时给出停止位置、PC 和寄存器，沿 `SAVE_ALL` 的 `csrrw` 逐条解释。 | 确认入口交换指令是否已经执行，再判断 sp 和 sscratch 各自保存什么。 |
+| U 态读取 S 态 CSR 得到远程错误 | 区分调试器读取限制与用户程序执行错误，把 CSR 观察移到 sret 前。 | S 态检查 sepc/sscratch，U 态检查 PC、sp、a0 和程序后续输出。 |
+| QEMU 翻译函数断点不一定重复命中 | 复验时应结合 TCG 翻译块区分 `trans_*` 与运行期 `helper_*`，并对照本机 4.1.1 源码。 | 源码确认两类函数的职责；实际宿主断点命中记录仍待补充。 |
+
+表中归纳了已有问题记录、排查方向和可用于复验的提示词要点，没有补写未保存的逐字对话。
 
 ---
 
@@ -1266,64 +1186,26 @@ ecall 需要核对原 `env->priv`、异常编号、委托路径及新的 PC；sr
 
 ## 五、测试与验证
 
-### 5.1 前置迁移与 RISC‑V 对象编译
+验证分为基础接口检查、模块编译、整合运行和独立复验。以下结果来自已有实验记录和当前保留的截图，不表示每次整理报告都重新执行了全部测试。临时用例与原课程评分分别说明，避免把期望结果当作实测结论。
 
-`6e9bc57` 的迁移验收在仓库根目录执行：
+### 5.1 前序迁移与模块一、四的阶段验证
 
-```bash
-make -C code \
-  obj/kern/mm/default_pmm.o obj/kern/mm/pmm.o \
-  obj/kern/init/entry.o obj/kern/trap/trap.o \
-  obj/kern/trap/trapentry.o obj/kern/process/switch.o \
-  obj/kern/schedule/sched.o obj/kern/process/proc.o
-```
+提交 `6e9bc57` 建立共用迁移基线，`1d3fe34` 接入系统调用与进程控制。阶段记录显示迁移相关的 8 个对象、新增功能相关的 6 个对象完成编译，5 组宿主检查通过；当时完整构建仍因模块二的 `do_execve()`、`do_wait()` 缺失而停在链接阶段。它证明了局部实现与调用约定，尚不能证明首个用户程序已经运行。
 
-8 个对象通过。对后来提交到 `1d3fe34` 的功能源码，在正确的 WSL 工作区做了强制重编：
+| 检查对象 | 已有记录中的覆盖 | 结论范围 |
+| --- | --- | --- |
+| 系统调用入口与分发 | ecall 的 4 字节步长、编号边界、返回值及参数转发。 | 宿主检查可核对 C 层分支；真实 U/S 切换还需 QEMU 与 GDB。 |
+| 进程控制 | yield、kill 错误分支，可中断等待唤醒、孤儿转交及共享/独占 mm 引用处理。 | 需要在整合后继续验证 exit/wait 与时钟调度。 |
+| 页表宿主专项 | 8/8 场景通过，覆盖同页权限更新、共享页替换、最后引用释放、重复移除和页表分配失败回滚。 | 使用宿主测试环境检查页操作约定，不能代替实际硬件地址转换。 |
+| 页表 QEMU 专项 | PMM 自检、真实虚拟地址访问、共享页替换及测试资源回收通过，日志出现 `MEMBER_A_PAGE_QEMU_PASS`。 | 使用测试专用启动入口，未覆盖完整进程与调度整合。 |
 
-```bash
-make -B -j1 -C code \
-  obj/kern/trap/trap.o obj/kern/syscall/syscall.o \
-  obj/kern/mm/pmm.o obj/kern/process/proc.o \
-  obj/user/libs/syscall.o obj/user/libs/ulib.o
-```
+页表专项的保留材料为 [宿主日志](logs/member-a-page-ops-host.log)、[QEMU 日志](logs/member-a-page-qemu.log) 和 [结果范围](logs/member-a-page-qemu-result.json)。后续仍发现跨 VMA 清理问题，说明局部接口检查与完整地址空间生命周期检查各有作用。
 
-终端输出包含 6 条对应的 `+ cc` 记录，命令成功返回。
+### 5.2 模块三与 COW 的编译及功能验证
 
+模块分支先使用 `zig cc` 对 RISC-V 对象做交叉编译，核对 `do_fork/copy_mm`、`dup_mmap/do_cow_pgfault`、`copy_range`、Trap 写缺页分支和 `cowtest`。这一步检查类型、声明和源码语法；实际链接、特权级及写保护行为在 WSL 中使用 GNU 工具链和 QEMU 检查。
 
-### 5.2 独立宿主测试
-
-我用宿主 GCC 检验内核侧的分发、Trap 分支和进程控制函数。测试输入由陷入帧和模拟 PCB 构造，`do_fork()`、`do_wait()`、`do_execve()`、`schedule()`、页表切换等依赖用测试替身记录参数和调用顺序。5 组检查全部通过。
-
-| 场景 | 检查内容 |
-| --- | --- |
-| 1. Trap 入口和分发 | `epc` 从 `0x1000` 到 `0x1004`，`getpid`、`putc`、`pgdir`，非法编号和带高位编号，`fork` 收到已推进的帧及用户栈。 |
-| 2. 用户参数 | `wait` 输出地址为空、合法及不合法时的分支，PID 位宽检查；`exec` 的读取权限和四参数转发。 |
-| 3. 让出、终止和时钟 | `need_resched`、无效 PID、重复终止、可中断和不可中断等待、计时重装和 `epc` 保持。 |
-| 4. 退出与孤儿托管 | 退出码、最后一个 `mm` 引用的释放顺序、父进程唤醒和亲属链重挂。 |
-| 5. 共享地址空间及保护进程 | 还有引用时保留 `mm`；用户非 `ecall` 异常走退出；idle 和 init 触发保护。 |
-
-该测试没有执行 RV64 用户库的 `ecall` 或真实 `sret`，`pgdir` 场景检查的是分发调用，真实页表输出待 QEMU 验证。
-
-### 5.3 个人阶段的完整构建
-
-```bash
-make -j1 -C code > /tmp/lab5-yang-1d3fe34-build.log 2>&1
-printf 'make 退出码：%s\n' "$?"
-tail -n 30 /tmp/lab5-yang-1d3fe34-build.log
-```
-
-在 `1d3fe34` 上，构建编译了内核和用户程序，执行到 `+ ld bin/kernel` 后因 `do_execve` 和 `do_wait` 未定义停止，退出码为 2。`user/testbss.c` 越界写的编译警告对应其测试异常路径，实际停止点是内核链接。此提交还没有 QEMU 串口结果或课程评分。
-
-
-上面的链接错误只出现在个人阶段。共享分支已接上 `do_execve()` 和 `do_wait()`，我在整合版上的实际结果见 5.6。
-
-
-
-### 5.4 模块三与 COW 的编译验证与用例
-
-本模块的验证分两层：Windows 侧用 `zig cc` 做对象级交叉编译，先把"能不能编过"、头文件依赖和结构体字段这类问题暴露出来；整机构建与 QEMU 运行在 WSL Ubuntu 中用 `make -C code` 完成，流程与 5.3 一致。两层分开是因为对象级编译只能证明语法与接口对得上，证明不了链接和运行时行为。
-
-第一层的命令，目标三元组和编译参数与 Makefile 保持一致：
+对象编译命令形式如下，在 `code/` 目录中执行，并将占位符替换为相应源文件和输出路径：
 
 ```bash
 zig cc -target riscv64-freestanding -mcmodel=medany -O2 -std=gnu99 \
@@ -1333,52 +1215,28 @@ zig cc -target riscv64-freestanding -mcmodel=medany -O2 -std=gnu99 \
   -fno-stack-protector -ffunction-sections -fdata-sections -c <源文件> -o <目标>
 ```
 
-本人改动文件逐个复核：
-
-| 文件 | 改动内容 | 结果 |
-| --- | --- | --- |
-| `code/kern/mm/vmm.c` | `dup_mmap()`、`do_cow_pgfault()` | 编译通过，无新增警告 |
-| `code/kern/mm/pmm.c` | `copy_range()` 的深拷贝与共享两条路径 | 编译通过，无新增警告 |
-| `code/kern/process/proc.c` | `do_fork()`、`copy_mm()`、`put_mm()` | 编译通过，无新增警告 |
-| `code/kern/trap/trap.c` | `exception_handler()` 的用户态与内核态写缺页分支 | 编译通过，无新增警告 |
-| `code/kern/mm/mmu.h` | `PTE_COW` 定义 | 编译通过 |
-| `code/user/cowtest.c` | 新增验收程序 | 编译通过 |
-
-全量统计：
-
-| 范围 | 数量 | 结果 |
-| --- | --- | --- |
-| `code/kern/` 全部 `.c` | 19 | 全部通过 |
-| `code/user/*.c` | 16 | 全部通过，含新增的 `cowtest.c` |
-| `code/user/libs/*.c` | 5 | 全部通过 |
-
-顺带发现一个基线遗留问题：`code/kern/mm/kmalloc.c` 的 `__slob_free_pages(unsigned long kva)` 把整型直接传给 `kva2page(void *)`，GCC 只告警而 Clang 视为 error。这属 Lab2 迁移代码，本人未改动。
-
-第二层是整机，命令按 5.3 的顺序执行：
+早期对象编译发现 `__slob_free_pages()` 将整数地址直接传给 `kva2page(void *)` 的诊断差异。当前代码已显式转换，不能继续把它列为未修复问题。模块二合入后的整机入口为：
 
 ```bash
-make -C code                       # 完整构建，停在链接阶段
-make -C code run-nox-forktest      # 连续 fork 与 wait 回收
-make -C code run-nox-forktree      # 多层 fork 与进程树
-make -C code run-nox-cowtest       # COW 写隔离与继承可见性
-make -C code grade                 # 课程评分脚本
+make -C code run-nox-forktest
+make -C code run-nox-forktree
+make -C code run-nox-cowtest
 ```
 
-本分支与 5.3 记录的 `1d3fe34` 同因：基线里 `do_execve()`、`do_wait()`、`load_icode()` 尚未定义，`trapentry.S` 的 `RESTORE_ALL` 也没有补返回 U 态所需的 `sscratch` 恢复，所以 `+ ld bin/kernel` 会停在 `undefined reference`，用户程序无法被装载，QEMU 里也就跑不到 `fork` 分支。这些属于模块二的交付范围，本模块不越权实现。合入模块二后的验收结果如下，本轮真实输出已贴在第五章：
+每条命令会先构建指定用户程序，再进入 QEMU；退出当前 QEMU 后才执行下一条。预期行为与已有证据如下：
 
-| 待验证项 | 观察点 | 状态 |
+| 检查 | 预期行为 | 已有结果与证据 |
 | --- | --- | --- |
-| 整机构建通过 | `+ ld bin/kernel` 成功，无 `undefined reference` | 通过，内核已成功加载并运行 `cowtest`，见下方截图 |
-| `forktest` | 32 行 `I am child n` 顺序合理，末行 `forktest pass.` | 通过，八组回归实测输出见 5.5 |
-| `forktree` | 1+2+4+8 个进程的路径串完整，无 panic | 通过，八组回归实测输出见 5.5 |
-| `cowtest` | 子进程 `value=2222`、父进程 `value=1111`，`cowtest pass.` | 通过，见下方截图 |
-| COW 生效证据 | 写缺页次数 `pgfault_num` 随写操作增长；不写的进程不增长 | 写隔离通过，见下方截图；`pgfault_num` 增量需由 `print_pgdir` 输出，本次截图未覆盖 |
-| 越权写代码段 | 打印现场后进程被 `-E_KILLED` 结束，内核不崩 | 通过，补充回归记录见 `fix-record.md` |
-| 引用计数配对 | 反复 `fork`/`exit` 后 `nr_free_pages` 回到初值 | 通过，`init check memory pass.` 见下方截图及 5.5 |
+| forktest | 创建 32 个子进程，父进程逐一等待，最后输出 `forktest pass.`。 | 整合记录通过；独立复验另有一轮字符交错，见 5.4，不能要求所有串口行总是完整。 |
+| forktree | `DEPTH=4`，共 31 条路径，含 16 个最深层分支。 | 补充回归记录通过；路径输出顺序由调度决定。 |
+| cowtest | 子读到 fork 前数据，写后读回新值，父进程仍保留原值。 | 下方截图保留子值 2222、父值 1111 和通过标志。 |
+| 原只读页保护、再次 fork、COW 页深拷贝 | 拒绝只读写入，继承已有标记，私有副本恢复可写。 | 历史补充检查记于 [修复记录](logs/fix-record.md)；相应用例脚本未保留在当前代码中。 |
+| 资源回收 | 进程树结束后活跃堆占用与物理页归属均守恒。 | 出现 `init check memory pass.`；检查允许 SLOB 保留缓存页，不要求空闲页数单独不变。 |
+| COW 处理次数与性能 | 区分实际复制、就地恢复和总耗时。 | 尚无可报告的统一测量数据，写隔离截图不能给出复制次数或加速比。 |
 
-用例设计说明：`cowtest` 用 `fork` 前的 `shared_value` 和填满 3 页的 `buffer` 做三件事——继承可见（子进程读到父值）、写私有化（子进程整页 `memset` 后逐字节读回）、写隔离（父进程 `waitpid` 后原值未变）。3 页是刻意选的：1 页只能验证"复制了"，3 页能验证跨页循环、`PTSIZE` 跳转分支和每页各触发一次缺页。
+`cowtest` 在 fork 前填充 `shared_value` 和长度为 `3×4096` 字节的 buffer。子进程先核对继承数据，再写新模式并逐字节读回；父进程等待后核对原值和原模式。buffer 没有显式页对齐，因此覆盖的具体物理页数、以及与变量和栈相关的 COW 次数不能只由数组长度推定。该用例验证跨页处理与父子隔离，没有专门构造跨 2 MiB 边界的稀疏映射，不能据此证明 `PTSIZE` 跳转分支已被覆盖。
 
-整合后执行 `make -C code run-nox-cowtest` 的实际输出如下：
+已有整合运行的关键输出为：
 
 ```text
 kernel_execve: pid = 2, name = "cowtest".
@@ -1391,15 +1249,15 @@ init check memory pass.
 
 ![cowtest 写隔离与继承可见性验证](images/cowtest-write-isolation.png)
 
-截图同时保留了内存与页表自检、内核加载 `cowtest`、子进程写入后的 `value=2222`/`first byte=0x5a`、父进程未被改写的 `value=1111`/`first byte=0x00`、`cowtest pass.`、全部用户进程退出以及 `init check memory pass.`。
+图中同时保留内存自检、cowtest 启动、父子读回值和最终回收检查。它验证了该用例的数据隔离与结束流程，普通深拷贝也能通过相同的数据断言；COW 的内部机制还需结合页表标记、引用变化及缺页处理分析判断。
 
 <a id="yu-verification"></a>
 
-### 5.5 模块二及最终整合验证
+### 5.3 模块二及最终整合验证
 
 **记录人：** 2411824-于蕾
 
-5.1—5.4 保留了组员在各自分支的阶段证据。下面记录我补齐模块二后，在当前整合版本上的结果。构建和评分脚本没有改动；本次版本包含修复记录列出的页表、COW、分配器及用户用例适配，`130/130` 对应这一版实际代码。
+5.1、5.2 说明分支阶段的验证范围。下面保留模块二接通后记录的整合结果，包含页表、COW、分配器及用户用例适配；`130/130` 对应该轮实验代码。构建入口和原评分标准保持不变，具体修复见 [修复记录](logs/fix-record.md)。
 
 #### 完整构建、默认程序和 ELF
 
@@ -1452,7 +1310,7 @@ testbss 的最后一次越界写会打印故障现场，属于它主动检查的
 
 #### 课程评分和补充回归
 
-本次为报告重新执行了：
+整合阶段记录的评分命令为：
 
 ```bash
 make -C code grade GRADE_TMP=/tmp/lab5-report-grade
@@ -1476,7 +1334,7 @@ make -C code build-cowtest
 make -C code qemu
 ```
 
-本次核对的八组程序是 hello、testbss、divzero、badsegment、waitkill、forktest、forktree、cowtest，预期输出、进程回收和内存检查均通过。联调时还在临时源码副本中检查过容量取整边界、真正耗尽物理页后的分配回滚、部分 VMA 清理、连续 COW 复制、COW 页深拷贝及原只读页保护，记录保留在 `/tmp/lab5-all-fixes-regression-final/`。当时使用的补充脚本未保留在当前仓库中，因此本节给出的复验命令全部使用现有构建目标。
+该轮核对的八组程序是 hello、testbss、divzero、badsegment、waitkill、forktest、forktree、cowtest，预期输出、进程回收和内存检查均通过。联调时还在临时源码副本中检查过容量取整边界、真正耗尽物理页后的分配回滚、部分 VMA 清理、连续 COW 复制、COW 页深拷贝及原只读页保护；历史记录给出的日志目录为 `/tmp/lab5-all-fixes-regression-final/`，当前环境已没有该目录。当时使用的补充脚本也未保留在当前仓库中，因此本节给出的复验命令全部使用现有构建目标。
 
 对模块二而言，我主要核对 waitkill 的等待中断、forktest 中 32 个子进程逐一运行和回收，以及 cowtest 中子进程写入后父进程数据保留。cowtest 实际输出的子值为 2222、父值为 1111，末行为 `cowtest pass.`；它同时依赖 C 的 COW 处理和我的启动、等待、回收接口。
 
@@ -1487,9 +1345,9 @@ make -C code qemu
 
 这些临时用例的输出分别包含 `B wait cross-page/COW and invalid exec: PASS`、`B staged user exec (9001 bytes): PASS` 和 `B exec out-of-memory exit and parent survival: PASS`。其中，读取无效输入失败与释放旧地址空间后装载失败采用不同处理，检查的是原进程和父进程的实际去向，而非只看 exec 的一个返回值。
 
-【此处应放置截图：在保留本轮临时验证文件的环境执行 `cat /tmp/lab5-b-oom-bmodule.log`，截取上述三条 B 模块补充检查 PASS 和最后的内存检查通过；该文件来自联调临时副本，不是原课程评分用例。】
+上述结果来自临时联调用例的历史记录。当前仓库没有对应测试源码、完整日志或截图，不能仅凭这三条摘录独立复验；复现时需重建用户 exec 镜像、跨页写回地址与内存不足条件。它们作为补充记录，不计入原课程评分结果。
 
-### 5.6 杨茜茹整合复验
+### 5.4 杨茜茹整合复验
 
 **记录人：** 2412790-杨茜茹
 
@@ -1524,52 +1382,80 @@ init check memory pass.
 
 图　编号 24 的字符被其他子进程输出插开。随后 `forktest` 完成，全部用户进程退出，内存检查通过。
 
+### 5.5 验证覆盖与材料完整性
+
+按实验模板与手册要求，现有材料覆盖情况如下：
+
+| 要求 | 当前材料 | 尚未覆盖的部分 |
+| --- | --- | --- |
+| 编译并运行用户程序 | 完整构建及 hello 的文字记录；cowtest、forktest 截图同时展示程序运行和回收检查。 | hello 默认启动未单独保留截图。 |
+| 课程评分 | 两版 `130/130` 的评分截图，记录了用例适配范围。 | 截图对应所标注提交，不自动证明之后每次变更均重新评分。 |
+| 系统调用进入与返回 | getpid 的 ecall、内核分发及 sret 截图；另有首次用户返回的寄存器文字记录。 | 首次用户 sret 缺独立截图。 |
+| 双重 GDB 与 QEMU 处理流程 | 客体 GDB 记录、QEMU 4.1.1 源码分析及宿主断点操作方法。 | 宿主 GDB 实际命中 helper 的完整记录仍缺，不能标为全部完成。 |
+| COW 设计和状态转换 | 本章设计、状态表/图、当前实现与 cowtest 写隔离截图。 | 没有 Linux Dirty COW 原漏洞复现，也没有统一条件下的性能实测。 |
+| 临时边界用例 | 修复记录与输出摘要。 | 部分脚本和临时日志未保留，当前仓库不能直接运行全部历史边界用例。 |
+
 ---
 
 ## 六、实验总结与收获
 
 ### 对操作系统的理解
 
-| 本实验知识点 | 与操作系统原理的对应 |
-| --- | --- |
-| 从 `ecall` 到内核分发 | 特权级转换是硬件提供的入口，调用约定由操作系统定义。处理器借助 CSR 和 Trap 保存返回位置，内核用帧中的寄存器解释编号、参数与结果。 |
-| `exit`／`wait` 分两步回收 | 用户地址空间和代表进程身份、退出码的 PCB 生命周期不同。退出者仍占用当前内核栈，要先切走，由等待者在安全时机完成最后回收。 |
-| `yield`、时钟中断与调度 | 设置 `need_resched` 表达调度意图。可运行状态、何时真正切换和切换到谁，分别由进程状态、检查点和调度算法决定。 |
-| 地址空间引用与切换 | `mm_count` 管理地址空间共享者的生命周期，物理页引用计数管理实际页。释放最后一份 `mm` 前要切离它的页表，避免仍从待回收页表取地址转换。 |
+本实验把进程管理、虚拟内存和异常处理放在同一条执行路径中。我们认为下面这些知识点最重要：
 
-本阶段的实现和验收没有涉及多核调度中的跨核抢占，也没有测量真实工作负载下的调度公平性。全组知识点汇总和双重 GDB 的运行观察待最终记录合入。
+| 实验中的知识点 | 对应 OS 原理及含义 | 联系与本实验的具体差异 |
+| --- | --- | --- |
+| ecall、系统调用分发表与用户库 | 系统调用提供受控的特权服务入口，ABI 规定请求与结果的表示方式。 | RISC-V 提供异常与返回机制，调用号和寄存器用途由本工程定义。本实验用 a0 传调用号，不能直接套用其他系统的调用约定。 |
+| ELF 装载、BSS 和用户栈 | 程序是静态文件，进程是拥有地址空间和执行状态的运行实体；装载器把文件描述转换为内存映像。 | `p_filesz` 对应文件内容，`p_memsz` 还包含应清零的空间。本实验从内核嵌入的 ELF 主动复制页面，未实现文件支持的按需装载。 |
+| 两套栈、trapframe 与 context | 特权切换需要保存被中断现场，进程切换需要保存内核调用上下文。 | trapframe 保存用户或内核异常现场，context 用于 `switch_to()` 的被调用者保存寄存器。二者不能互换，首次进入 U 态也需要完整用户帧。 |
+| fork、exec 与 PCB | fork 创建新执行实体，exec 在已有进程中替换程序映像。 | fork 产生新 PCB 和 PID，父子返回值不同；exec 保留进程身份并替换 mm 和返回入口。本实验 exec 接收内存中的 ELF，不按文件路径查找程序。 |
+| VMA、页表与地址空间隔离 | VMA 表示合法访问区间与策略，页表表示实际地址转换和硬件权限。 | VMA 可写不代表当前 PTE 可写或页面已存在。COW 会暂时清 PTE 的 W 位，用户输入与输出还要检查实际叶映射。 |
+| COW 与页面共享 | 用写保护延迟复制，在保持私有地址空间语义的同时节省数据页复制成本。 | 父子各有 mm 和页表，物理页暂时共享；原只读页不能因写请求而获得写权限。`CLONE_VM` 则共享整个 mm，与 COW 不同。 |
+| mm_count 与 Page.ref | 引用计数管理共享对象的生命周期，最后引用消失时才释放资源。 | 前者统计 mm 的进程引用，后者在用户数据页路径中统计映射引用。COW 普通 fork 可让两个 mm 各自引用数为 1，却指向同一数据页。 |
+| exit、wait、僵尸与孤儿 | 退出状态需要保留给父进程；父子同步和资源释放分阶段进行。 | exit 释放用户 mm 引用并留下退出码，wait 写回成功后释放栈和 PCB；孤儿转交 init。当前 wait 用 pid=0 表示任意子进程，不能照搬 Linux 的 pid=-1。 |
+| yield、时钟、kill 与调度 | 可运行状态、调度请求和实际上下文切换是不同步骤。 | `need_resched` 在用户返回检查点触发轮转，`PF_EXITING` 在检查点触发退出。调度器扫描 proc_list；运行中的进程也使用 `PROC_RUNNABLE`，没有单独的 RUNNING 枚举。 |
+| 页表修改与 TLB | TLB 缓存地址转换，修改内存中的页表后需要让处理器看到新权限。 | 本实验以本 hart 的 `sfence.vma` 刷新转换，未实现跨核 shootdown。只改 PTE 而保留旧可写缓存，会破坏 COW。 |
+
+### OS 原理中重要但本实验尚未覆盖的内容
+
+| 知识点 | 重要性与当前范围 |
+| --- | --- |
+| 多核同步、内存序与原子性 | 多个 CPU 可以同时修改进程树、页表和引用计数。本实验按单核模型使用关中断区，不能直接推广到 SMP。 |
+| 跨核 TLB 一致性 | 某核撤销共享地址空间的映射后，其他核也需停止使用旧转换；本实验没有 IPI 与 shootdown 协议。 |
+| 普通按需分页、换页与页面回收策略 | 用缺页按需建立匿名页或调入文件页，并在内存压力下置换页面。本次主动装载段和栈，新增的可恢复用户缺页主要是 COW。 |
+| 文件系统、文件描述符与动态链接 | 实际 exec 通常要经过路径查找、权限检查和共享库装载；本实验的程序预先嵌入内核，不涉及这条完整链路。 |
+| 完整信号与线程语义 | 信号有投递、屏蔽、处理和默认动作，线程还涉及共享资源与同步。本实验 kill 只是设置退出标志，`CLONE_VM` 也不等于完整线程库。 |
+| 调度公平性与性能评估 | 更复杂的调度需要考虑优先级、响应时间和长期公平性。本实验主要验证可运行进程能够切换，尚无工作负载统计或性能对比。 |
+| 死锁、权限凭据与资源配额 | 这些机制约束复杂资源竞争和不同用户的访问。本实验没有完整实现相应检测、身份认证及隔离策略。 |
 
 ### 模块二的实现体会
 
 **记录人：** 2411824-于蕾
 
-我最开始把“装入程序”和“开始执行”放在一起理解，接上首次返回后才把两件事分清。ELF 页和用户栈都正确，只能说明进程映像已经准备好；CPU 是否进入 U 态，还取决于真实 trapframe、sscratch、sp 和 sret。GDB 中看到 `sepc=0x800020`，单步后 PC 才真正到 `0x800020`，这一步把代码中的状态设置和实际执行接了起来。
+首次用户进程让我把“装入程序”和“开始执行”分开理解。ELF 页、页表和栈都正确，只说明进程映像已经准备好；CPU 是否进入 U 态，还取决于陷入帧、sscratch 和 sret。单步前后观察 PC 与用户栈，才能把内存中的状态和执行流对应起来。
 
-exec 和 wait 的共同点是资源处理有明确的先后界限。exec 的输入在旧地址空间中，必须先保存；wait 的输出可能失败，必须先写回再回收。把这些顺序写进规格后，错误分支的返回值和资源归属就容易检查得多。后面联调发现的 COW 和页表问题也说明，打印一行 pass 的证据不够，我还需要看每个子进程是否运行、另一侧的数据是否保持，以及资源计数能否解释清楚。
-
-| 实验中的具体实现 | 对应原理 | 本实验中的范围 |
-| --- | --- | --- |
-| ELF LOAD 段、文件长度与 BSS | 可执行文件装载和进程映像建立 | 从嵌入镜像复制，尚未覆盖动态链接和文件支持的按需调页。 |
-| SPP/SPIE、sscratch 与两套栈 | 特权级切换和上下文保存 | 使用 RISC-V U/S 模式，内核与用户通过 trapframe 衔接。 |
-| mm_count 与物理页引用 | 共享资源生命周期 | mm 的共享者和映射某页的引用分别计数，exec/exit 减少自己的引用。 |
-| 僵尸态、睡眠唤醒和退出码 | 进程同步与分阶段回收 | wait 使用亲属链和关中断临界区，避免丢失唤醒。 |
-| 栈保护页、用户权限检查 | 地址空间隔离和受控内核访问 | 检查用户范围、VMA、PTE 与 COW 写权限，不接受任意用户指针。 |
-| 活跃堆占用与物理页归属 | 内存分配和资源核算 | 允许分配器缓存，仍验证 PCB/VMA、用户页与页表得到正确处理。 |
-
-OS 原理中还有本次没有对应实现的内容：多核条件下的锁与内存序、跨核 TLB shootdown、文件系统 exec 与动态链接、普通缺页按需调入和换页策略、公平性更强的调度算法，以及完整的文件描述符和信号语义。当前单核关中断临界区能满足实验中的状态更新，但不能直接替代多核同步。
-
-在提示词使用上，我把接口、前置条件和失败后的状态先写清，再逐个核对生成代码。第一次只看到对象编译成功时，还不能解释首个用户进程为什么没有运行；后来把 ELF 内容、页表、trapframe、硬件返回四层分开验证，排查才有了具体落点。最终报告也分别保留分支阶段结果和整合后的实测，便于对照每次修改解决了什么问题。
+exec 和 wait 都有明确的先后界限。exec 的输入属于旧 mm，必须先暂存再释放；wait 的输出可能失败，必须先写回再回收僵尸。把失败后的状态写入规格后，生成代码中的悬空指针、重复回收和错误返回就更容易核对。SLOB 缓存问题也提醒我们，空闲页减少不一定是泄漏，需要同时检查活跃对象和物理页归属。
 
 ### 模块三与写时复制的体会
 
-**地址空间的"所有权"有三种形态，而回收路径只有一条。** 内核线程没有用户地址空间，`CLONE_VM` 是元数据共享，普通 `fork` 是独占，COW 是"名义独占、物理共享"。看起来要写四套清理逻辑，实际只需要一条不变量：物理页的引用计数等于映射它的页表项数。`copy_range()` 用 `page_insert()` 建映射、`do_cow_pgfault()` 也用 `page_insert()` 换映射、`exit_mmap()` 用 `page_remove()` 拆映射，三个动作自动把计数调整正确，回收路径因此不需要为 COW 写任何特判。这一点比多加一个标志位重要得多——每加一条"特殊情况特殊处理"，就多一处可能漏掉的分支。
+**记录人：** 2413921-程子涵
 
-**延迟复制把错误从"立刻崩"变成"下次写才崩"。** 深拷贝版本里，如果 `copy_range()` 漏了某页，子进程一访问就是空映射，现场立刻能定位。COW 版本里，漏了降权不会报错，而是悄悄共享；漏了 `PTE_COW` 也不报错，而是写的时候直接改到共享页。这类错误只有写隔离用例才能发现，`cowtest` 里"父进程校验原值未变"那一行不是补充，而是唯一的证据。这也说明为什么 COW 的验收必须包含"写后检查另一侧"，只打印自己的值会全部通过。
+COW 保持的是父子私有地址空间的语义，实际共享的是暂时只读的数据页。mm 引用与页引用分开管理后，创建、写缺页、exec 和退出仍能复用页表插入/撤销接口，不必为每种生命周期操作另写一套物理页回收。
 
-**改页表就必须管 TLB。** 页表项和 TLB 是两份状态，`sfence.vma` 是唯一的同步手段。走 `page_insert()` 的地方由它内部负责，原地改 `*ptep` 的地方（`ref==1` 分支）必须自己 `tlb_invalidate()`。少一次刷新，表现是"代码看起来对、行为随机对"：旧的可写映射可能还留在 TLB 里，写缺页根本不触发，于是共享页被直接改掉，而且只在特定调度顺序下复现。
+重复 fork 暴露的标记丢失说明，首次父子共享通过后，还要检查已经处于中间状态的页如何再次转换。遗漏 COW 标记会在下一次写入时变成不可恢复缺页；遗漏父映射降权则可能不报错，却让父写入影响子进程。因此测试必须同时检查写者读回值与另一侧原值，并把已存在的共享状态作为输入。
 
-**失败路径占了一半工作量。** 模块三的四条失败路径（进程数满、PCB 或内核栈失败、地址空间复制失败、登记阶段失败）和 COW 的三处异常（父页降权失败、`page_insert()` 失败、分配新页失败）加起来，代码量与成功路径相当。写的时候才体会到"回滚顺序必须与申请顺序相反"不是口号：`exit_mmap()` 依赖 vma 存在，所以 vma 必须先于页建立；`mm_destroy()` 依赖页表还在，所以 `put_pgdir()` 必须在它之前。顺序错一步，回滚路径本身就会崩。
+失败回收同样依赖数据结构的顺序。先建 VMA 再建页映射，`exit_mmap()` 才能在失败时按区间找到页面；随后 `put_pgdir()` 释放根页表，`mm_destroy()` 销毁 VMA 和 mm 描述。这个顺序来自各接口的职责，不能简单认为“把所有 free 都调用一遍”就完成了回滚。
 
 ### AI 协作开发的经验
 
-我先把寄存器 ABI、源码路径和已经存在的函数列进提示词，再对照生成代码检查参数位置和返回值宽度。原用户库的可变参数读取和 `sd` 的宽度问题都是从代码里核对出来的。测试时先看当前阶段能验证到哪一层：对象编译成功后，整机仍可能在链接阶段缺接口。把源码判断、宿主结果和真实运行日志分开，合并后才能知道还要补哪一项验证。
+我们先把仓库中的函数签名、结构体和寄存器约定放进 `[RELY]`，再用 `[GUARANTEE]` 限定修改范围，用 `[SPECIFICATION]` 写出前置条件、成功状态、失败状态和边界 Case。接口由仓库决定，不能因为模型熟悉另一个版本的 ucore，就直接使用 `cr3`、不同的 wait 语义或不存在的宏。
+
+| 实际遇到的问题 | 对提示词和检查方式的改进 | 收获 |
+| --- | --- | --- |
+| 用户系统调用封装读取不足的可变参数，并用 8 字节存储写入 int | 明确五个参数槽和 RV64 位宽，改用固定参数与寄存器约束。 | “能编译”不能证明汇编操作数与 C 对象宽度正确。 |
+| 模块对象编译通过，但整机缺少 exec/wait 符号 | 列明当前基线、已有依赖和未提供接口，分别记录对象、链接与运行结果。 | 多人协作要先对齐接口，再判断错误属于实现还是尚未合入的依赖。 |
+| 首次用户返回、BSS 和栈映射没有同时接好 | 将模块二拆为六项任务，逐项规定陷入帧、装载偏移、清零和失败提交状态。 | 拆分依据应是可检查的状态变化，而不是只按文件长度拆任务。 |
+| 已有 COW 页再次 fork 丢标记，退出码写回涉及共享页 | 增加中间状态和内核代写的 Case，检查已有权限、引用和调用路径。 | 提示词需要覆盖“再次执行”与跨模块访问，不能只列第一次成功路径。 |
+| 评分通过但独立脚本认为少一行子进程输出 | 保留串口原文，对照逐字符 sys_putc 和调度分析交错。 | 先理解测试断言的含义，区分内核行为错误与文本匹配限制。 |
+
+AI 能帮助整理接口、解释报错并提出排查方向，但最终还要逐项对照代码和运行材料。我们将编译、客体调试、源码分析及尚未补齐的宿主断点记录分别标注；结论只写到现有证据能够支持的范围。
