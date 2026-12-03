@@ -41,7 +41,7 @@
 
 我在 WSL 的 `/home/yxqjrh/NKOS-lab5` 中执行对象编译和整合复验。图中记录的是我的环境：Ubuntu 26.04.1 LTS，WSL2 内核 `6.18.33.2-microsoft-standard-WSL2`（x86_64），SiFive RISC-V GCC 10.2.0，SiFive RISC-V GDB 10.1，QEMU 4.1.1。
 
-![杨茜茹的 Lab5 WSL 实验环境](screenshots/yang-lab5-wsl-environment.png)
+![杨茜茹的 Lab5 WSL 实验环境](images/yang-lab5-wsl-environment.png)
 
 图　杨茜茹在 WSL 中核对 Lab5 使用的系统和工具版本。
 
@@ -1209,11 +1209,11 @@ info registers pc sp a0
 | 进入内核 `syscall()` | `current->tf->epc=0x80009a`，已经前移 4 字节。 |
 | 单步执行 `sret` 后 | `pc=0x80009a`，`a0=2`，用户程序收到自己的 PID。 |
 
-![杨茜茹观察 getpid 的 ecall 与内核分发](screenshots/yang-getpid-ecall.png)
+![杨茜茹观察 getpid 的 ecall 与内核分发](images/yang-getpid-ecall.png)
 
 图　执行 `ecall` 前检查调用号，陷入后读取 `sepc` 和 `scause`，在内核分发入口核对保存的 `epc`。
 
-![杨茜茹观察 getpid 的 sret 与用户态返回值](screenshots/yang-getpid-sret.png)
+![杨茜茹观察 getpid 的 sret 与用户态返回值](images/yang-getpid-sret.png)
 
 图　在 `sret` 停止并单步，确认返回到 `ecall` 的下一条指令，`a0` 为 2。
 
@@ -1389,7 +1389,7 @@ all user-mode processes have quit.
 init check memory pass.
 ```
 
-![cowtest 写隔离与继承可见性验证](screenshots/cowtest-write-isolation.png)
+![cowtest 写隔离与继承可见性验证](images/cowtest-write-isolation.png)
 
 截图同时保留了内存与页表自检、内核加载 `cowtest`、子进程写入后的 `value=2222`/`first byte=0x5a`、父进程未被改写的 `value=1111`/`first byte=0x00`、`cowtest pass.`、全部用户进程退出以及 `init check memory pass.`。
 
@@ -1516,11 +1516,11 @@ init check memory pass.
 
 我核对了用户库，`cprintf()` 经 `cputch()` 逐字符调用 `sys_putc()`，字符之间可以发生调度。这次串口记录显示子进程的输出交错，内核仍跑完了等待并通过内存检查。原评分结果与这项独立脚本的完整行检查分别保留。
 
-![普通 fork 与 COW 两版的课程评分](screenshots/yang-retest-a31520b-grade.png)
+![普通 fork 与 COW 两版的课程评分](images/yang-retest-a31520b-grade.png)
 
 图　普通 `fork` 和 COW 两版的 `forktest` 均通过原评分检查，两版总分均为 `130/130`。
 
-![COW 版 forktest 串口与内存检查](screenshots/yang-retest-a31520b-forktest.png)
+![COW 版 forktest 串口与内存检查](images/yang-retest-a31520b-forktest.png)
 
 图　编号 24 的字符被其他子进程输出插开。随后 `forktest` 完成，全部用户进程退出，内存检查通过。
 
