@@ -1063,86 +1063,8 @@ QEMU 将整个镜像放入从 `0x80200000` 开始的模拟物理内存，内嵌�
 
 整合后共同完成。杨茜茹负责核对用户调用号、参数、`epc` 前移和 `a0` 返回值；于蕾负责归纳首次进入用户态及 `sret`，程子涵核对运行证据。于蕾把实际调试记录和 QEMU/TCG 的观察并入本节。
 
-#### 首次进入用户态与系统调用返回
 
-**记录人：** 2411824-于蕾
-
-我先在客体 GDB 中核对自己负责的返回路径，再对照本机 QEMU 4.1.1 源码看模拟器如何处理这两条指令。调试目标选 hello，第一次进入用户态和后续 `getpid()` 都能在同一进程中观察。
-
-`make gdb` 默认只加载 `bin/kernel`。用户 ELF 作为内核数据嵌入后，它自己的调试信息不会自动成为内核符号表的一部分，所以进入 U 态前需要单独执行 `add-symbol-file obj/__user_hello.out`。我先保留内核 `syscall` 的地址，再加载用户符号，避免内核和用户库中同名的 syscall 混淆。
-
-两个终端的启动命令为：
-
-```bash
-# 终端一，在项目根目录执行；后续地址以本次编译的反汇编为准
-make -C code build-hello
-make -C code debug
-
-# 终端二
-make -C code gdb
-```
-
-在 GDB 中，我先排除返回 S 态的内核线程现场，只停在 PID 2 的第一次用户返回：
-
-```gdb
-set pagination off
-set $kernel_syscall = (void *)syscall
-break __trapret
-condition 1 current->pid == 2 && (((struct trapframe *)$sp)->status & 0x100) == 0
-continue
-p current->pid
-p/x ((struct trapframe *)$sp)->epc
-p/x ((struct trapframe *)$sp)->gpr.sp
-p/x ((struct trapframe *)$sp)->status
-p current->mm->mm_count
-disable 1
-break kern/trap/trapentry.S:136
-continue
-info registers pc sp sstatus sepc sscratch satp
-si
-info registers pc sp
-```
-
-`136` 是当前文件中 `sret` 所在行。若汇编文件行号发生变化，我会用 `disassemble __trapret` 找到实际的 `sret` 再设置断点。此处的 sp 已经恢复为用户栈，不再是 trapframe 基址，因此只能在进入 `RESTORE_ALL` 前按帧布局读取字段。
-
-| 观察位置 | 本次实际值 | 对应含义 |
-| --- | --- | --- |
-| 第一次用户帧 | PID 2，`mm_count=1` | 过渡线程已经获得新用户地址空间。 |
-| 保存的入口和栈 | `epc=0x800020`，`sp=0x80000000` | 来自 ELF 入口和 USTACKTOP。 |
-| 保存的状态 | `status=0x8000000000046020` | SPP 为 0、SPIE 为 1，恢复中途 SIE 为 0；高位 SD 不参与目标模式判断。 |
-| 执行首个 sret 前 | `sepc=0x800020`，`sscratch=0xffffffffc04b8000` | 保存了下一次进入内核使用的栈地址。该地址是这次分配的结果，不写进实现。 |
-| 执行首个 sret 后 | `pc=0x800020`，`sp=0x80000000` | CPU 从用户入口开始，随后能执行用户库和 main。 |
-
-上述首次返回数值来自已有调试记录，目前 `images/` 中没有对应截图。下方保留的两张 getpid 截图能够证明后续用户系统调用的进入与返回；它们与首次进入用户态属于不同观察点。
-
-接着观察一次 getpid。当前 hello 的 `sys_getpid()` 中，`ecall` 位于 `0x800092`，下一条指令在 `0x800096`。这个地址可在另一个终端用 `riscv64-unknown-elf-objdump -d --disassemble=sys_getpid code/obj/__user_hello.out` 核对，不把它作为不同版本都固定不变的地址。
-
-```gdb
-disable 2
-add-symbol-file obj/__user_hello.out
-break *0x800092
-continue
-info registers pc sp a0 a1 a2 a3 a4 a5
-si
-info registers pc sepc scause
-disable 3
-break *$kernel_syscall
-continue
-p/x current->tf->epc
-p current->tf->gpr.a0
-disable 4
-enable 2
-continue
-info registers pc sp sepc a0 sscratch
-si
-info registers pc sp a0
-```
-
-这次在 ecall 前看到 `a0=0x12`，即 `SYS_getpid=18`；进入内核后 `scause=8`，保存的 `sepc=0x800092`。到内核分发处，帧中的 epc 已是 `0x800096`。返回前 a0 为 2，sret 后 PC 为 `0x800096`、a0 仍为 2，与用户得到自己的 PID 一致。
-
-调试时有两个细节容易误判。第一，单步 ecall 后，本次 GDB 停在 `__alltraps+4`，入口的第一次 `csrrw sp, sscratch, sp` 已经执行，sscratch 此时是刚保存下来的用户 sp。解释栈地址时要同时看 PC，不能把它当成尚未交换寄存器的瞬间。第二，在 U 态停止后读取部分 S 态 CSR 得到 `remote failure reply '14'`；我把 CSR 检查放到 sret 前的 S 态断点，返回后检查 PC、sp、a0 和后续输出，没有把远程寄存器读取失败当作恢复过程失败。
-
-##### 杨茜茹的 `getpid` 往返复验
+#####  `getpid` 往返复验
 
 我在共享提交 `cc7a239` 的临时源码副本中构建 `hello`，用 SiFive RISC-V GDB 10.1 连接 QEMU 4.1.1。`ecall` 和 `sret` 的断点用本次编译的反汇编定位。
 
@@ -1178,46 +1100,95 @@ info registers pc sp a0
 
 上次实验关注的虚拟地址到物理地址转换属于 guest 地址空间的解释，和指令翻译有不同的输入输出。但被执行的访存指令同样经过 TCG，生成的宿主代码再结合软件 TLB/SoftMMU 完成访存。因此两次实验都涉及动态翻译，观察点分别落在访存地址解释与异常/返回语义上。
 
-当前保留的是客体单步记录和源码核对，宿主侧断点观察尚缺完整记录。此前尝试用 RISC-V 交叉 GDB 设置 `i386:x86-64` 架构时提示不支持，说明它不能替代宿主 GDB。源码目录中的 `riscv64-softmmu/qemu-system-riscv64` 带 debug_info，安装版未保留相应符号；补录时需要支持宿主架构的 GDB 和带符号的 QEMU。
+##### 1. 用户 ecall 前：核对调用号和参数
 
-宿主终端在 `code/` 下运行：
+![用户 getpid 在 ecall 前停止并检查寄存器](images/gdb-ecall.png)
 
-```gdb
-gdb /home/lenovo/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64
-set args -machine virt -nographic -bios default -device loader,file=bin/ucore.img,addr=0x80200000 -S -gdb tcp::1234
-run
-```
+图　B 加载用户 ELF 的符号后，在 `0x800092` 设置临时断点；A 的串口已输出 `Hello world!!.`。
 
-客体 GDB 仍加载 `bin/kernel` 和 hello 的符号。让客体停在 ecall 或 sret 前，再在宿主 GDB 按 Ctrl+C 设置对应断点，继续宿主，最后在客体执行 `si`：
+`x/i $pc` 显示 `0x800092 <sys_getpid+12>: ecall`，说明停止位置确实是触发系统调用的指令。此时 `a0=0x12=18`，对应 `SYS_getpid`，`a1–a5` 均为 0，用户栈指针为 `0x7fffffe0`。这验证了本工程以 a0 传调用号、a1–a5 传参数的约定；getpid 不需要额外参数。用户 ELF 的调试信息必须通过 `add-symbol-file obj/__user_hello.out` 单独加载，内核符号中的同名 `syscall` 则事先保存为 `$ksys`。
 
-```gdb
-# ecall 的运行期观察点
-break helper_raise_exception
-break riscv_cpu_do_interrupt
+##### 2. QEMU 异常 helper：确认正在执行翻译后的代码
 
-# 客体停在 sret 前，再设置此断点，避免被更早的返回过程打断
-break helper_sret
-continue
-```
+![客体单步 ecall 后宿主命中异常 helper](images/gdb-命中.png)
 
-ecall 需要核对原 `env->priv`、异常编号、委托路径及新的 PC；sret 需要核对 `env->sepc`、`env->mstatus` 的 SPP/SPIE/SIE 和调用后的 `env->priv`。翻译期则可在上述 `trans_ecall/trans_sret` 的源码行设置断点，同时检查本次执行是否命中了已有翻译块。
+图　B 执行 `si` 后，A 命中 `target/riscv/op_helper.c:38` 的 `helper_raise_exception`，参数 `exception=8`。
 
-因此，本节完成了用户系统调用的客体观察、QEMU 源码分析和宿主调试步骤整理，尚不能据此认定双重 GDB 的宿主断点部分已经完成。缺少的材料是三个运行期函数的命中记录，以及切换前后 `env->priv`、`env->sepc` 和状态位的实际值。
+异常编号 8 表示用户态 ecall，与用户服务编号 18 属于不同层次：QEMU 负责模拟异常，ucore 再决定提供哪一种系统服务。此处尚未完成陷入的全部状态更新；`helper_raise_exception()` 经 `riscv_raise_exception()` 设置异常索引并退出当前 CPU 执行路径，之后由 `riscv_cpu_do_interrupt()` 实现异常入口语义。
 
-#### 调试中借助 AI 解决的问题
+![异常 helper 调用栈与中断处理函数命中](images/gdb-bt.png)
 
-| 场景 | 排查思路与提示词调整 | 核对方式 |
+图　宿主 `bt` 包含 `helper_raise_exception → code_gen_buffer → cpu_tb_exec → cpu_loop_exec_tb → cpu_exec` 等栈帧；继续后命中 `riscv_cpu_do_interrupt`。
+
+调用栈中的 `code_gen_buffer` 表明本次 helper 是由生成后的宿主代码调用的，结合 `cpu_tb_exec` 可把现场与 TCG 翻译块的执行联系起来。它支持“正在执行翻译后的代码”这一判断，但不是直接命中 `trans_ecall()` 的翻译期截图；不能据此声称已逐步观察整个解码与代码生成过程。截图还显示 A 执行 `finish` 走完中断处理后，`$env->priv=1`，已经进入 S 态。线程 3 是 QEMU 的宿主线程编号，不是 ucore 的 PID。
+
+##### 3. U → S：委托、异常 CSR 与入口换栈
+
+![宿主异常状态更新与客体入口寄存器](images/gdb-状态&新断点.png)
+
+图　左侧记录 QEMU 完成陷入后的状态，右侧记录 B 单步结束时的异常入口和内核 syscall 断点。
+
+宿主侧的 `medeleg=0xb109` 满足 `(medeleg & (1 << 8)) != 0`，说明用户 ecall 可以委托给 S 态；`stvec=0xffffffffc0200d60`。中断处理返回后，实际打印结果为：
+
+| 字段 | 截图中的值 | 分析 |
 | --- | --- | --- |
-| 用户库断点找不到源文件，`break syscall` 却停在内核 | 先检查 GDB 已加载的符号。提示词需提供 Makefile 的嵌入规则，明确区分内核 ELF 与用户 ELF；加载 hello 符号前保存内核 syscall 地址。 | 加载用户符号后，结合反汇编定位用户 ecall，避免仅凭同名函数判断位置。 |
-| 单步 ecall 后两套栈的数值看似对调 | 提示词需同时给出停止位置、PC 和寄存器，沿 `SAVE_ALL` 的 `csrrw` 逐条解释。 | 确认入口交换指令是否已经执行，再判断 sp 和 sscratch 各自保存什么。 |
-| U 态读取 S 态 CSR 得到远程错误 | 区分调试器读取限制与用户程序执行错误，把 CSR 观察移到 sret 前。 | S 态检查 sepc/sscratch，U 态检查 PC、sp、a0 和程序后续输出。 |
-| QEMU 翻译函数断点不一定重复命中 | 复验时应结合 TCG 翻译块区分 `trans_*` 与运行期 `helper_*`，并对照本机 4.1.1 源码。 | 源码确认两类函数的职责；实际宿主断点命中记录仍待补充。 |
+| `env->priv` | `1` | QEMU 已将客体设为 S 态 |
+| `env->sepc` | `0x800092` | 保存 ecall 本身的地址，尚未由内核软件前移 |
+| `env->scause` | `0x8` | 此次异常来自用户态 ecall |
+| `env->pc` | `0xffffffffc0200d60` | 指向 stvec 指定的异常入口 |
+| `env->mstatus` | `0x8000000000046020` | SPP=0、SPIE=1、SIE=0；SPP 保存原 U 态，陷入期间关闭 S 态中断 |
 
-表中归纳了已有问题记录、排查方向和可用于复验的提示词要点，没有补写未保存的逐字对话。
+右侧 B 停在 `0xffffffffc0200d64 <__alltraps+4>`，当前指令为 `bnez sp,...`，说明入口的第一条 `csrrw sp,sscratch,sp` 已经执行。此时 `sp=0xffffffffc04b8000` 是内核栈锚点，`sscratch=0x7fffffe0` 保存原用户 sp；`sepc=0x800092`、`scause=8` 与宿主侧一致。宿主观察到的是模拟硬件设置的入口 PC，客体单步结束时已额外执行入口换栈指令，因此两处 PC 相差 4 并不矛盾。
 
----
+这一步把硬件语义与内核软件的职责分开：QEMU 设置异常 CSR、特权级和入口 PC；ucore 的 `SAVE_ALL` 负责换栈和保存通用寄存器。硬件陷入本身没有自动把返回地址改成 ecall+4。
 
-<a id="verification"></a>
+##### 4. 内核分发：返回地址前移，调用号仍为 18
+
+![内核 syscall 的当前进程和保存现场](images/gdb-syscall.png)
+
+图　B 命中 `kern/syscall/syscall.c:93`，在函数入口读取当前进程和 trapframe。
+
+本轮 `current->pid=2`，保存帧中的 `epc=0x800096`、`gpr.a0=18`、`gpr.sp=0x7fffffe0`。与异常入口的 `sepc=0x800092` 比较，返回地址已经增加 4，这是 `exception_handler()` 在调用内核 `syscall()` 前执行 `tf->epc += 4` 的结果。即使附近含有压缩指令，ecall 自身仍占 4 字节；若不前移，sret 后会再次执行同一个系统调用。
+
+此时 a0 仍是请求编号，尚不能把 18 当作返回值。随后内核从 `syscalls[18]` 分发到 `sys_getpid()`，取得 PID 2，再由 `tf->gpr.a0 = (uintptr_t)(intptr_t)ret` 写入返回值。下一张返回现场中 a0 从 18 变为 2，与这条代码路径相互印证。
+
+##### 5. sret 前：上下文已恢复，等待硬件返回
+
+![客体在恢复入口及 sret 指令处停止](images/gdb-Bsret.png)
+
+图　B 先在 `__trapret` 入口停止，再在 `0xffffffffc0200e30 <__trapret+96>: sret` 停止。
+
+sret 前实际寄存器为：`sp=0x7fffffe0`、`a0=2`、`sepc=0x800096`、`sstatus=0x8000000000046020`、`sscratch=0xffffffffc04b8000`。这说明 `RESTORE_ALL` 已恢复用户 sp、返回值和返回地址，并保存下一次用户陷入需要的内核栈锚点。SPP=0 指定此次 sret 返回 U 态；这时仍在执行 S 态的 sret，不能把“用户 sp 已恢复”直接等同于“已经返回用户态”。
+
+进入 `__trapret` 时 sp 仍指向 trapframe，而到 sret 前 sp 已恢复为用户栈，因此后者不能再转换为 trapframe 指针。用 PID 和返回 epc 过滤恢复入口，也避免把其他中断返回当成本次 getpid 的返回。
+
+##### 6. QEMU sret helper：返回目标地址与客体继续执行
+
+![客体单步 sret 后宿主命中返回 helper](images/gdb-Asret.png)
+
+图　B 在 sret 前单步，A 命中 `target/riscv/op_helper.c:75` 的 `helper_sret()`。
+
+条件断点同时限定当前模式为 S、`sepc=0x800096`、SPP=0，因而观察目标是本次返回用户态的路径。截图顶部 Ctrl+C 后停在 `__ppoll` 是宿主等待事件的位置；提示找不到该系统库的源文件，只表示本地未安装相应源码，不影响已经命中的 QEMU 源码断点。
+
+![sret helper 的返回值与客体返回指令](images/gdb-写回.png)
+
+图　A 对 `helper_sret()` 执行 `finish`，返回到 `code_gen_buffer`，返回值为十进制 `8388758`；B 随后停在用户指令 `0x800096 <sys_getpid+16>: sext.w a0,a0`。
+
+`8388758 = 0x800096`，正好等于 ecall+4。结合 `trans_sret()` 中的 `gen_helper_sret(cpu_pc, cpu_env, cpu_pc)` 可知，helper 计算返回目标，生成的宿主代码再将其作为客体 PC 使用。helper 返回位置与客体最终 PC 属于两个观察层次，B 单步结束后的 PC 才直接证明用户程序从哪里继续。
+
+截图没有打印 helper 执行后的 `env->priv` 和 `mstatus`，因此不把 `priv=0` 或返回后的状态位写成截图实测值。根据本机 `helper_sret()` 源码，SPP=0 会使 `riscv_cpu_set_mode()` 选择 U 态，SIE 从 SPIE 恢复，SPP 清为 U；本机 QEMU 4.1.1 还明确将 SPIE 清为 0。这些属于结合源码的解释，实际截图直接记录的是 helper 命中、返回地址，以及客体继续到用户指令。
+
+##### 7. 返回后的寄存器、程序输出与本轮结论
+
+![用户返回后的寄存器及程序退出回收结果](images/gdb-最后.png)
+
+图　B 最终读到 `pc=0x800096`、`sp=0x7fffffe0`、`a0=2`；A 的串口显示 `I am process 2.`、`hello pass.`、`all user-mode processes have quit.` 和 `init check memory pass.`。
+
+返回 PC 对应 ecall 的下一条指令，用户 sp 与调用前一致，a0 已从调用号 18 变成 PID 2，说明请求与结果经保存帧完成传递。随后 hello 正常结束并通过 init 的资源回收检查，表明本轮调用不仅返回地址正确，也能继续执行后续用户代码和退出流程。
+
+右侧部分 CSR 出现 `remote failure reply '14'`，但随后单独读取 PC、sp、a0 成功，程序也正常完成，因此这些寄存器读取失败本身不足以判定内核执行失败。左侧的 `K>` 是 hello 结束后进入的 ucore 内核监视器提示符，不是宿主 GDB；在它后面输入 `tbreak` 不会设置 GDB 断点。连续的 `100 ticks` 是内核仍在运行时的时钟输出。
+
+本轮新增截图补齐了 `helper_raise_exception`、`riscv_cpu_do_interrupt`、`helper_sret` 的宿主命中证据，并与客体的异常入口、epc 前移、返回值恢复和用户态继续执行对应起来。TCG 的说明现在有 `code_gen_buffer`/`cpu_tb_exec` 的运行期调用栈支持；`trans_ecall/trans_sret` 的翻译期断点，以及 sret helper 执行后的特权级与状态位直接打印，仍未出现在本轮截图中。首次进入用户态的记录也继续与这次 getpid 往返区分。
 
 ## 五、测试与验证
 
@@ -1405,4 +1376,4 @@ COW 保持的是父子私有地址空间的语义，实际共享的是暂时只�
 | 已有 COW 页再次 fork 丢标记，退出码写回涉及共享页 | 增加中间状态和内核代写的 Case，检查已有权限、引用和调用路径。 | 提示词需要覆盖“再次执行”与跨模块访问，不能只列第一次成功路径。 |
 | 评分通过但独立脚本认为少一行子进程输出 | 保留串口原文，对照逐字符 sys_putc 和调度分析交错。 | 先理解测试断言的含义，区分内核行为错误与文本匹配限制。 |
 
-AI 能帮助整理接口、解释报错并提出排查方向，但最终还要逐项对照代码和运行材料。我们将编译、客体调试、源码分析及尚未补齐的宿主断点记录分别标注；结论只写到现有证据能够支持的范围。
+AI 能帮助整理接口、解释报错并提出排查方向，但最终还要逐项对照代码和运行材料。我们将编译、客体与宿主调试截图、源码分析及仍未直接打印的状态分别标注；本次宿主运行期断点已有截图，翻译期断点与 sret 后部分状态仍按证据范围说明。

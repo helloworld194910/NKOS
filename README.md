@@ -1,315 +1,338 @@
 # Lab5：双重 GDB 调试系统调用与返回
 
-## 双重调试：一次完整的 getpid 往返
+## 双重调试：从编译开始，观察一次 getpid 往返
 
-### 步骤 1：A 用宿主 GDB 启动 QEMU
+准备两个终端：**A 调试 QEMU，B 调试 ucore**。按下面顺序操作，每个代码块只在指定终端执行。`c` 是继续运行，`si` 是单步执行一条指令。空行仅用于分隔，执行时只输入非空命令；GDB 中直接空回车会重复上一条命令。
 
-终端 A 的 Shell：
+### 步骤 0：A 先编译 hello，并查看断点地址
 
-```bash
-cd /home/lenovo/OS/lab1/code
-gdb -q /home/lenovo/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64
-```
-
-进入 A 的 GDB 后：
-
-```gdb
-set prompt (QEMU-A) 
-set pagination off
-set breakpoint pending on
-set logging file /tmp/lab5-qemu-gdb.log
-set logging overwrite on
-set logging on
-set args -machine virt -nographic -bios default -device loader,file=bin/ucore.img,addr=0x80200000 -S -gdb tcp:127.0.0.1:1234
-run
-```
-
-`-S` 让客体 CPU 在启动时暂停，`-gdb` 开启供 B 连接的端口。A 的 GDB 仍显示运行状态，QEMU 在等待 B，这是正常的。这里由 GDB 直接启动 QEMU，无需事后 `attach`。
-
-### 步骤 2：B 连接 ucore，并分别加载内核和用户符号
-
-终端 B 的 Shell：
-
-```bash
-cd /home/lenovo/OS/lab1/code
-/home/lenovo/riscv-elf-toolchains/bin/riscv64-unknown-elf-gdb -q bin/kernel
-```
-
-进入 B 的 GDB：
-
-```gdb
-set prompt (UCORE-B) 
-set pagination off
-set remotetimeout unlimited
-set logging file /tmp/lab5-ucore-gdb.log
-set logging overwrite on
-set logging on
-set architecture riscv:rv64
-target remote 127.0.0.1:1234
-set $ksys = (void *)syscall
-add-symbol-file obj/__user_hello.out
-info files
-```
-
-若加载符号要求确认，输入 `y`。在加载用户符号**之前**保存内核 `syscall` 地址，是为了避免内核 `kern/syscall/syscall.c` 和用户 `user/libs/syscall.c` 同名。
-
-`add-symbol-file` 只增加调试符号，不把用户程序装进内存；真正装载由 ucore 的 `load_icode()` 完成。当前 `tools/user.ld` 固定用户链接地址，现代本机 GDB 可直接从 ELF 读取节地址。如果其他旧版 GDB 要求地址，先用 `objdump -h` 查 `.text` 的实际 VMA，再传给 `add-symbol-file`，不要猜地址。
-
-当前 GDB 支持 `set remotetimeout unlimited`。其他版本若不接受，可改为较大的秒数，例如 `set remotetimeout 3600`。这只延长 B 等待 QEMU 的时间，不会让停在 A 断点上的 QEMU 自动继续。
-
-### 步骤 3：定位真正的 ecall 和 sret，B 停在 ecall 前
-
-先在终端 C 对**刚构建的文件**反汇编：
+在终端 A 的普通 Shell 中执行：
 
 ```bash
 cd /home/lenovo/OS/lab1/code
 export PATH="/home/lenovo/riscv-elf-toolchains/bin:$PATH"
+make clean
+make build-hello
+
+# 反汇编：寻找断点地址
 riscv64-unknown-elf-objdump -d --disassemble=sys_getpid obj/__user_hello.out
+
 riscv64-unknown-elf-objdump -d --disassemble=__trapret bin/kernel
 ```
 
-找出用户 `sys_getpid` 中 `ecall` 的地址，以及内核 `__trapret` 尾部 `sret` 的地址。这里用用户 ELF 做反汇编，可以避免和内核静态 `sys_getpid` 混淆。
+`make clean` 清理旧构建产物，避免混用不同工具链；之后一直使用同一工具链时可以省略。`make build-hello` 生成内核和用户 ELF，并选择运行 `hello`。
 
-**示例地址**：整理时原有构建产物中 `ecall=0x800092`、`sret=0xffffffffc0200e30`。重编译、修改代码或换工具链后都可能改变。下面两行必须填入你自己反汇编看到的地址：
+记下两处地址：第一段反汇编中 `ecall` 的地址、第二段中 `sret` 的地址。当前示例分别是 **`0x800092`、`0xffffffffc0200e30`**；如果你的结果不同，后续命令中的地址也要替换，返回地址则为 **ecall 地址 + 4**。
+
+**编译完成后直接进行步骤 1，不要另外执行 `make debug` 或 `make qemu`。** 步骤 1 会启动 QEMU。调试过程中也不要重新编译。
+
+### 步骤 1：A 用宿主 GDB 启动 QEMU
+
+A 仍在上面的 `code` 目录，执行：
+
+```bash
+gdb -q /home/lenovo/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64
+```
+
+出现 `(gdb)` 后，在 A 输入：
 
 ```gdb
-# B：下面是示例，先用自己的反汇编结果替换两个地址。
+set pagination off
+
+set args -machine virt -nographic -monitor none -bios default -device loader,file=bin/ucore.img,addr=0x80200000 -S -gdb tcp:127.0.0.1:1234
+
+run
+```
+
+`-S` 暂停客体 CPU，`-gdb` 开启调试端口。A 显示运行中并等待 B，正常；这时切到 B。若询问是否启用 debuginfod 下载，可输入 `n`。
+
+`-monitor none` 必须保留：它关闭 QEMU 自带监视器，让 Ctrl+C 能中断宿主调试。只用 `-nographic` 会默认把 Ctrl+C 转给客体。GDB 代码块中的命令请逐行回车执行，避免整块粘贴被当成一条命令。
+
+### 步骤 2：B 连接 ucore，加载用户符号
+
+在终端 B 的普通 Shell 中执行：
+
+```bash
+cd /home/lenovo/OS/lab1/code
+
+export PATH="/home/lenovo/riscv-elf-toolchains/bin:$PATH"
+
+make gdb
+```
+
+`make gdb` 已自动加载 `bin/kernel`、设置 RISC-V 架构并连接 QEMU，不需要重复输入 `file`、`set architecture`、`target remote`。
+
+出现 `(gdb)` 后，在 B 输入：
+
+```gdb
+set pagination off
+
+set remotetimeout unlimited
+
+set $ksys = (void *)syscall
+
+add-symbol-file obj/__user_hello.out
+```
+
+如果要求确认，输入 `y`。先保存内核 `$ksys`，再加用户符号，避免两个同名 `syscall` 混淆。`add-symbol-file` 只加载调试符号，真正的用户程序装载由 ucore 完成。
+
+### 步骤 3：B 停在用户 ecall 前
+
+将下面两个地址替换为步骤 0 的反汇编结果，在 B 输入：
+
+```gdb
 set $ecall = 0x800092
+
 set $sret = 0xffffffffc0200e30
+
 set $after = $ecall + 4
+
 tbreak *$ecall
-continue
-```
 
-停止后在 B：
+c
 
-```gdb
-x/8i $pc
+x/i $pc
+
 info registers pc sp a0 a1 a2 a3 a4 a5
-set $usp_before = $sp
 ```
 
-**应看到**：箭头 `=>` 正指向 `ecall`，`a0=18`（十六进制 `0x12`），即 `libs/unistd.h` 的 `SYS_getpid`；本程序其余参数为 0。此时先不要执行 `si`，下一步要先准备 A。
+应看到当前指令是 `ecall`，`a0=18`（`0x12`，即 `SYS_getpid`），其余参数为 0。本实验用 **a0 传调用号，a1–a5 传参数，a0 接收返回值**。
 
-选 getpid 是为了跳过 hello 开头大量的逐字符 `SYS_putc=30`。本实验 ABI 是 **a0 放系统调用号，a1–a5 放参数，a0 接收返回值**；不要照搬其他系统用 a7 放调用号的约定。
+**B 先停在这里，不要执行 si，先切 A 设置断点。**
 
-### 步骤 4：A 准备 ecall 运行期断点，B 发起单步
+### 步骤 4：A 设置 ecall 断点，B 执行 ecall
 
-B 保持在 `ecall` 前。切到 A，在显示运行中的终端按 **Ctrl+C**。然后在 A 输入：
+在 A 按 **Ctrl+C**，看到 `(gdb)` 后再输入命令；停在 `poll/ppoll` 等宿主函数是正常的。如果 A 已有 `(gdb)` 提示符，直接输入即可。
+
+如果本轮启动时没加 `-monitor none`，Ctrl+C 可能没有反应。保留 B 的断点现场，另开普通终端 C：
+
+```bash
+pgrep -af qemu-system-riscv64
+```
+
+找出本次由 A 调试、参数带 `1234` 端口的 QEMU PID，向**这个 QEMU 进程**发送中断（将 `12345` 替换为实际 PID）：
+
+```bash
+kill -INT 12345
+```
+
+回到 A，应恢复 `(gdb)` 提示符，继续输入下面的断点命令。本轮步骤 8/结束时若仍无法 Ctrl+C，也使用同样方法；下一轮按步骤 1 加上 `-monitor none`。此方法要求 QEMU 正由 A 的宿主 GDB 调试，不要给无关进程发送信号。
+
+在 A 逐行输入：
 
 ```gdb
-# A：0x800092 必须和 B 的 $ecall 相同，两个 GDB 不共享 $变量。
-break helper_raise_exception if env->priv == 0 && exception == 8 && env->pc == 0x800092
-set $bp_ecall = $bpnum
-continue
+tbreak helper_raise_exception if env->priv == 0 && exception == 8 && env->pc == 0x800092
+
+c
 ```
 
-条件只保留目标用户 ecall，避开启动过程、其他进程和内核 SBI 的 ecall。如果参数显示 `<optimized out>` 或条件无法求值，改为无条件断点，命中后用 `info args`、源码和实际 `env` 过滤，不要误认为一次都不命中就是系统调用不存在。
+其中 `0x800092` 要和 B 的 `$ecall` 相同，两个 GDB 不共享变量。这里用临时断点 `tbreak`，命中后自动删除。
 
-回到 B：
+切 B，输入：
 
 ```gdb
 si
 ```
 
-B 现在可能在等待。切到 A，**应命中 `helper_raise_exception`**：
+B 会等待，切 A，应命中 `helper_raise_exception`。在 A 输入：
 
 ```gdb
 bt
-info args
+
 set $env = env
+
+# 以下查看命令可省略
+
 p $env->priv
+
 p/x $env->pc
+
 p exception
-disable $bp_ecall
+
+# 可省略部分结束
+
 tbreak riscv_cpu_do_interrupt
-continue
+
+c
 ```
 
-此时应看到 `priv=0`（U）、`pc` 为目标 ecall、异常编号为 8。注意这时只是准备抛出异常，尚未完成进入 S 态。
+此时应看到 `priv=0`（U 态）、PC 为目标 ecall、异常编号为 8。调用号 18 选择 getpid，异常编号 8 表示来自 U 态的 ecall，两者含义不同。
 
-`helper_raise_exception` 调用的异常退出路径不按普通函数正常返回，**不要依赖对它执行 `finish` 来走完整次陷入**。这里继续到 `riscv_cpu_do_interrupt`。
+### 步骤 5：A 查看 QEMU 完成 U → S
 
-### 步骤 5：A 观察 QEMU 真正完成 U → S
-
-A 命中 `riscv_cpu_do_interrupt` 后：
+A 命中 `riscv_cpu_do_interrupt` 后输入：
 
 ```gdb
-bt
-p cs->exception_index
-p $env->priv
-p/x $env->pc
 p/x $env->medeleg
+
 p/x $env->stvec
-list
-```
 
-用 `next` 查看 `target/riscv/cpu_helper.c` 中“handle the trap in S-mode”分支，也可在保存上述值后执行：
-
-```gdb
 finish
+
 p $env->priv
+
 p/x $env->sepc
+
 p/x $env->scause
+
 p/x $env->pc
+
 p/x $env->mstatus
-p/x (($env->mstatus >> 8) & 1)
-p/x (($env->mstatus >> 5) & 1)
-p/x (($env->mstatus >> 1) & 1)
+
+c
 ```
 
-`$env` 在前一步保存，是 QEMU 的客体 CPU 状态指针；这样不用依赖本函数的 `env` 局部变量是否被优化掉。三个移位表达式依次取出 SPP、SPIE、SIE。
+应看到 `priv=1`（S 态），`sepc` 保存 ecall 地址，`scause=8`，PC 指向 `stvec` 的异常入口。结合源码说明：委托位 `medeleg[8]` 决定此次陷入进入 S 态，SPP 保存旧模式，SPIE 保存原 SIE，SIE 清零。
 
-**应看到并解释**：
+QEMU 模拟硬件陷入；换栈、保存通用寄存器、将返回地址加 4 由 ucore 软件完成。这里对正常返回的 `riscv_cpu_do_interrupt` 使用 `finish`，不要对不会正常返回的异常 helper 使用它。
 
-- `priv` 由 0 变为 1，即 U → S；用户 ecall 的委托位 `medeleg[8]` 应允许进入 S 态。
-- `sepc` 保存 **ecall 本身的地址**，`scause=8`，`pc` 指向 `stvec` 的异常入口。
-- SPP 保存旧模式 U（0），SPIE 接收陷入前的 SIE，SIE 清零；SPIE 的具体值应比较前后现场，不要预设它永远为 1。
-- QEMU 只模拟陷入所需的硬件状态变化，**不会替 ucore 保存全部通用寄存器、切换用户栈/内核栈，也不会自动把 sepc 加 4**。后面这些工作由 ucore 软件完成。
+最后的 `c` 让 QEMU 恢复，B 的 `si` 才能结束。
 
-记录或截图后，在 A：
+### 步骤 6：B 查看陷入现场和内核分发
 
-```gdb
-continue
-```
-
-让 QEMU 恢复运行，B 的 `si` 才能结束。
-
-### 步骤 6：B 检查陷入现场及内核分发
-
-回到 B：
+回 B 输入：
 
 ```gdb
-x/8i $pc
-info registers pc sp sepc scause sstatus sscratch
+x/i $pc
+
+info registers pc sp sepc scause sscratch
+
 tbreak *$ksys
-continue
+
+c
 ```
 
-单步 ecall 后，某些 QEMU/GDB 组合可能停在 `__alltraps`，也可能停在入口之后几条指令；先看 PC，不能仅凭“我只 si 一次”就假定 `csrrw sp,sscratch,sp` 尚未执行。CSR 读不到时，后面用 trapframe 与 A 中的 `$env` 交叉核对。
+单步后可能已执行入口的 `csrrw sp,sscratch,sp`，先看 PC，再解释用户栈/内核栈。应看到 `sepc` 为 ecall 地址、`scause=8`。
 
-到了内核 `syscall()` 后，B：
+命中内核 `syscall()` 后，在 B 输入：
 
 ```gdb
-bt
 p current->pid
+
 set $pid_seen = current->pid
+
 set $frame = current->tf
-p/x $frame->cause
+
 p/x $frame->epc
+
 p $frame->gpr.a0
-p/x $frame->gpr.a1
-p/x $frame->gpr.a2
+
 p/x $frame->gpr.sp
-p/x $frame->status
-list kern/syscall/syscall.c:92
 ```
 
-**应看到**：`cause=8`、`gpr.a0=18`、保存的用户 sp 与 `$usp_before` 一致，且 **`$frame->epc == $after`**。
+应看到 `gpr.a0=18`，`epc` 已经等于 **ecall 地址 + 4**。这是 `exception_handler()` 在调用内核 `syscall()` 前执行 `tf->epc += 4` 的结果，避免返回后重复执行 ecall。
 
-对照 `kern/trap/trap.c`：`exception_handler()` 先执行 `tf->epc += 4`，再调用内核 `syscall()`。`ecall` 固定是 4 字节，即使旁边有 2 字节压缩指令，也不改变这里的步长。若返回地址仍指向 ecall，会在返回后重复系统调用。
+内核接着按调用号分发到 `sys_getpid()`，把当前 PID 写回帧中的 `gpr.a0`。
 
-内核分发从 `tf->gpr.a0` 取编号，经 `syscalls[18]` 调用 `sys_getpid()`，再把 `current->pid` 写回 `tf->gpr.a0`。若想逐行看，可以用 `next`/`step`；主流程用下一步的返回断点验证写回，不要求对每条 C 语句单步。
+### 步骤 7：B 停在本次调用的 sret 前
 
-### 步骤 7：B 停在本次调用的恢复入口，再停在 sret
-
-仍在 B 的内核分发处输入：
+在 B 输入：
 
 ```gdb
 tbreak *__trapret if current->pid == $pid_seen && ((struct trapframe *)$sp)->epc == $after
-continue
-p/x ((struct trapframe *)$sp)->epc
-p ((struct trapframe *)$sp)->gpr.a0
-p/x ((struct trapframe *)$sp)->gpr.sp
-p/x ((struct trapframe *)$sp)->status
+
+c
+
+p/x $frame->epc
+
+p $frame->gpr.a0
+
 tbreak *$sret
-continue
+
+c
+
 x/i $pc
+
 info registers pc sp a0 sepc sstatus sscratch
 ```
 
-在 `__trapret` 的第一条指令前，sp 还是 trapframe 基址，可以按帧读取。在真正的 `sret` 前，`RESTORE_ALL` 已经把 sp 恢复为用户栈，**不要再把此时的 `$sp` 当 trapframe 指针**；需要看保存帧时使用前面保留的 `$frame`。
+应看到当前指令是 `sret`，`sepc=$after`、`a0` 为 PID，sp 已恢复为用户 sp，SPP=0 表示将返回 U 态，sscratch 保存下次陷入所需的内核栈锚点。
 
-**sret 前应看到**：
+`__trapret` 入口的 sp 是帧基址；到 sret 前 sp 已恢复为用户栈，因此查看帧时继续用 `$frame`。PID/epc 条件用于排除其他中断的返回。
 
-- 当前指令确实是 `sret`，仍处于 S 态。
-- `sepc == $after`；`a0 == $pid_seen`。
-- sp 已等于原用户 sp；SPP=0，表示此次 sret 的目标为 U 态。
-- `sscratch` 保存下次用户陷入所需的内核栈锚点。
+**B 仍先停在这里，切 A 设置 sret 断点。**
 
-首次启动用户程序也走 `__trapret`，定时器中断也会走它。因此本流程到 getpid 的内核分发后才设置返回断点，并用 PID/epc 过滤，避免把其他返回当作本次系统调用。
+### 步骤 8：A 观察 sret，B 验证回到用户态
 
-此时先不要执行 `si`，先准备 A 的 sret 断点。
-
-### 步骤 8：A 观察 QEMU 执行 sret，B 验证回到用户态
-
-切到 A，按 Ctrl+C，然后：
+在 A 按 **Ctrl+C**，输入：
 
 ```gdb
-# A：示例返回地址 0x800096 等于示例 ecall 地址加 4，必须相应替换。
-break helper_sret if env->priv == 1 && env->sepc == 0x800096 && (env->mstatus & 0x100) == 0
-set $bp_sret = $bpnum
-continue
+tbreak helper_sret if env->priv == 1 && env->sepc == 0x800096 && (env->mstatus & 0x100) == 0
+
+c
 ```
 
-回 B：
+`0x800096` 应替换为本次 ecall 地址 + 4。切 B 输入：
 
 ```gdb
 si
 ```
 
-切 A，命中 `helper_sret()` 后：
+切 A，命中 `helper_sret()` 后输入：
 
 ```gdb
 bt
-info args
+
 set $env = env
+
 p $env->priv
+
 p/x $env->sepc
+
 p/x $env->mstatus
-p/x (($env->mstatus >> 8) & 1)
-p/x (($env->mstatus >> 5) & 1)
-p/x (($env->mstatus >> 1) & 1)
-list
+
 finish
+
 p $env->priv
+
 p/x $env->mstatus
-disable $bp_sret
-continue
+
+c
 ```
 
-结合 `target/riscv/op_helper.c`，说明 helper 检查执行权限、读取 `sepc` 和 SPP、更新中断状态、设置新的特权级，并返回目标地址。`finish` 应显示返回值为本次的 `$after`，此时 `env->priv` 应为 0。
+应看到 helper 根据 SPP 恢复到 U 态（`priv=0`），返回目标地址是 ecall+4。结合 `op_helper.c` 解释权限检查和中断状态恢复。本机 QEMU 4.1.1 把 SPIE 清为 0，应按本机源码解释。
 
-**版本细节：** 本机 QEMU 4.1.1 的 `helper_sret()` 明确把 SPIE 清为 0。记录本机源码与观察结果，不要把其他版本/规范的 SPIE 处理硬套到此版本。它返回的 `retpc` 随后由生成的宿主代码写入客体 PC；刚从 helper `finish` 时，`env->pc` 不一定已经完成最终写回，应在 B 单步结束后核对真正的客体 PC。
-
-回 B：
+helper 返回后，生成的宿主代码才完成 PC 写回；最终 PC 在 B 核对。切 B 输入：
 
 ```gdb
-x/4i $pc
+x/i $pc
+
 info registers pc sp a0
-p/x $pc == $after
-p $a0 == $pid_seen
-p/x $sp == $usp_before
-continue
+
+c
 ```
 
-**应看到**：PC 是 ecall 的下一条指令，三个比较均为 1，`a0` 是当前 PID。A 的串口随后出现类似：
+应看到 PC 等于 ecall+4，sp 与调用前一致，a0 为当前 PID。A 的串口随后应出现：
 
 ```text
-Hello world!!.
 I am process 2.
 hello pass.
 all user-mode processes have quit.
 init check memory pass.
 ```
 
-PID 以本次启动结果为准。hello 首行在 getpid 断点前就可能已经输出；截图不要求它们同时新出现。用户态读取部分 S 态 CSR 可能得到远程错误，返回后优先检查 PC、sp、a0，特权级用 A 的 `env->priv` 证明。
+PID 以本次结果为准。若 U 态读取 S 态 CSR 出现远程错误，在 S 态或 A 的 `$env` 中查看；返回后用 PC、sp、a0 验证即可。
 
-### 步骤 9：结束与保存证据
+### 步骤 9：结束调试
 
-将 A、B 的日志分别保留，最好另记 Git 提交号、工具链/QEMU 版本和本次地址。`set logging on` 在新 GDB 中可能提示使用 `set logging enabled on`，按提示替换即可。
+B 按 Ctrl+C，输入：
 
-结束时先在 B 按 Ctrl+C，执行 `set logging off`、`disconnect`、`quit`；再在 A 按 Ctrl+C，执行 `set logging off`、`kill` 并确认结束本次 QEMU，最后 `quit`。不要结束其他人的 QEMU。
+```gdb
+disconnect
+
+quit
+```
+
+A 按 Ctrl+C，输入：
+
+```gdb
+kill
+
+quit
+```
+
+若询问是否终止本次 QEMU，输入 `y`。展示时截取关键现场即可，主流程省去了自动日志、版本查询、重复符号检查等命令。
+
 
 ## 演示时建议保留的现场
 
@@ -343,10 +366,15 @@ PID 以本次启动结果为准。hello 首行在 getpid 断点前就可能已�
 
 ```gdb
 tbreak *__trapret if current != 0 && current->mm != 0 && (((struct trapframe *)$sp)->status & 0x100) == 0
+
 continue
+
 p current->pid
+
 p/x ((struct trapframe *)$sp)->epc
+
 p/x ((struct trapframe *)$sp)->gpr.sp
+
 p/x ((struct trapframe *)$sp)->status
 ```
 
