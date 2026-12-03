@@ -311,7 +311,7 @@ PID 以本次启动结果为准。hello 首行在 getpid 断点前就可能已�
 
 结束时先在 B 按 Ctrl+C，执行 `set logging off`、`disconnect`、`quit`；再在 A 按 Ctrl+C，执行 `set logging off`、`kill` 并确认结束本次 QEMU，最后 `quit`。不要结束其他人的 QEMU。
 
-## 5. 演示时建议保留的现场
+## 演示时建议保留的现场
 
 下面是证据组织建议，既可以截图，也可以保留日志并在报告中摘录关键值。
 
@@ -352,9 +352,9 @@ p/x ((struct trapframe *)$sp)->status
 
 此时帧中的入口应对应用户 ELF 的 `e_entry`，用户 sp 对应 `USTACKTOP`，SPP=0。再按自己的反汇编设 sret 断点，单步后 PC 应为用户入口。当前 `kernel_execve()` 成功后通过 `forkrets()` 进入 `__trapret`，并不是靠一次普通 C 函数返回自动进入用户态。
 
-## 6. QEMU 源码与 TCG 应该怎样讲
+## QEMU 源码与 TCG 应该怎样讲
 
-### 6.1 ecall 和 sret 的关键路径
+### ecall 和 sret 的关键路径
 
 源码根目录为 `/home/lenovo/qemu-4.1.1`。在终端 C 可以快速定位：
 
@@ -378,7 +378,7 @@ rg -n 'riscv_cpu_do_interrupt|handle the trap in S-mode' target/riscv/cpu_helper
 
 ucore 的用户态系统调用号 18 与 QEMU 的异常编号 8 是两件事：前者选择 `getpid` 服务，后者表示“来自 U 态的 ecall”。QEMU 不需要知道 ucore 把 18 定义成什么服务。
 
-### 6.2 TCG 与上次地址翻译实验的关系
+### TCG 与上次地址翻译实验的关系
 
 TCG 的主线是：**RISC-V 指令 → 解码/`trans_*` → TCG 中间操作 → 宿主机器码 → 运行**。多个客体指令可组成一个翻译块（TB），生成的代码会被缓存；部分复杂指令在运行时调用 C helper。
 
@@ -392,52 +392,9 @@ TCG 的主线是：**RISC-V 指令 → 解码/`trans_*` → TCG 中间操作 →
 
 上次实验的 **VA→PA 地址翻译** 把客体虚拟地址转换为客体物理地址；本次的 **TCG 指令翻译** 把客体指令变成可在宿主执行的代码，二者不是同一种转换。上次被观察的访存指令也经 TCG，生成代码再通过软件 TLB/SoftMMU 等路径访问内存；TLB 命中时不必每次重新遍历页表。本次重点转向异常/返回语义和特权级。
 
-## 7. 课堂笔记校正与常见卡点
+## 除 GDB 外怎样展示程序与测试结果
 
-### 7.1 对上传笔记的逐项校正
-
-| 笔记中的说法 | 建议操作与原因 |
-| --- | --- |
-| “1、2 启动 GDB，c” | 先 A 启动带符号的 QEMU，再 B 连接；有目标断点后再继续。给两个提示符改名，避免输错终端。 |
-| “2 set remotetimeout unlimited 并且 addsymbolfile” | B 使用 `add-symbol-file obj/__user_hello.out`；必须与真正运行的程序一致，不能只加载内核。 |
-| “在 syscall.c 打断点” | 用户和内核都有 syscall.c；当前用户 `syscall` 是内联函数，优先按用户 ELF 中 `sys_getpid` 的 ecall 地址停住。 |
-| “x/8i $pc，si 一直到19” | `x/8i $pc` 可以保留；不要按固定行号或次数单步，直到箭头真正指向 ecall。也可直接用反汇编地址设断点。 |
-| “1 Ctrl+C，b 某个函数，c” | A 设 ecall 的异常 helper 和中断处理路径断点；随后必须先让 A continue，再在 B 执行 si。 |
-| “ecall 完，2 i r pc” | 还应查看 `sepc/scause`、trapframe、调用号、epc+4 和返回值，证明异常与内核分发的关系。 |
-| “trapentry.S 停在 sret 132 行” | 行号受源码变化影响；当前也不应固定用 132/136，按 `disassemble __trapret` 或 objdump 找真正的 sret。 |
-| “2 c，1 Ctrl+C，1 断点” | B 已停在 sret 前才让 A 加 `helper_sret`；A continue 后 B 执行 si，A 完成观察并 continue 后，B 才能验证返回。 |
-
-### 7.2 遇到这些现象怎么处理
-
-| 现象 | 优先检查 |
-| --- | --- |
-| `No source file named user/libs/syscall.c` | 是否加载了用户 ELF；是否在 code 目录启动；`info sources` 查看编译时路径。源码搬家可用 `set substitute-path 旧根目录 新根目录`。 |
-| `break syscall` 跑到内核 | 同名符号；先保存 `$ksys`，用户侧按 ELF 反汇编地址定位。 |
-| A 找不到 `helper_sret` 等符号 | 是否用了源码目录中带 `debug_info` 的 QEMU，而不是已剥离符号的安装版；源码是否与二进制一致。 |
-| B 一直等待或超时 | A 是否停在宿主断点/被 Ctrl+C 暂停；先操作 A `continue`。 |
-| QEMU 提示端口被占用 | 是否同时启动了 `make debug` 和 A，或上一轮未结束；只保留本次实例。改端口时 A/B 都要改。 |
-| ecall 断点命中几十次 | 停在了输出字符的 putc 或内核 SBI；选 getpid，按 PC/priv/编号过滤。 |
-| 单步后栈指针似乎颠倒 | 看当前 PC 判断 `csrrw` 是否已执行；用户 sp、内核 sp、sscratch 的角色随入口/出口阶段变化。 |
-| 进入内核后反复执行 ecall | 核对 trapframe 的 epc 是否加 4，以及恢复时 sepc 是否来自该帧。 |
-| sret 回到 S 态或奇怪地址 | 检查帧的 status.SPP、epc、用户 sp，排除首次内核线程返回或别的中断返回。 |
-| U 态读 CSR 出现 `remote failure reply '14'` | 改在 S 态断点看 CSR；A 的 `env` 或保存帧也能交叉核对，不把读取失败直接当程序失败。 |
-| `trans_*` 没命中，但 helper 命中 | 查翻译块缓存、函数优化及断点设置时机；参照第 6.2 节重新启动观察翻译期。 |
-| 编译报未知 ISA 扩展或重定位不支持 | 统一工具链版本，清理构建产物后重编译；不要混用旧 obj 与不同版本的 ld。 |
-
-### 7.3 用户程序何时进内存，为什么需要单独加载符号
-
-这道题应区分两个时刻：
-
-1. **构建/启动时预置 ELF 数据。** Makefile 把各用户程序链接成 `obj/__user_*.out`，再用链接器 `--format=binary` 把这些 ELF 文件作为数据嵌入内核，形成 `_binary_obj___user_*_out_start/size` 等符号。QEMU 启动加载内核镜像时，这批用户 ELF 数据也随镜像进入客体内存。
-2. **exec 时建立用户映像。** `user_main → KERNEL_EXECVE → kernel_execve → do_execve → load_icode` 选择目标 ELF，按程序段建立用户映射、复制文件内容、清零 BSS、创建用户栈并设置 trapframe。到这一步，才建立可执行的用户地址空间，再通过 sret 开始执行。
-
-因此，“ELF 数据已经在内存里”不等于“用户页表和用户执行上下文已经建立”。常用 OS 通常从文件系统取得可执行文件，并可按需调页；本实验为集中学习进程、系统调用和地址空间管理，采用内核内嵌用户 ELF，省去磁盘文件系统等依赖。
-
-内核 ELF 只把用户 ELF 当一块数据，并没有把嵌入 ELF 的调试节自动合并为内核符号。`make gdb` 中的 `file bin/kernel` 仅加载内核调试信息，所以调试用户代码时仍需 `add-symbol-file`。
-
-## 8. 除 GDB 外怎样展示程序与测试结果
-
-### 8.1 普通运行展示：每次只运行一个程序
+### 普通运行展示：每次只运行一个程序
 
 以下在终端 C 执行，**先结束双重调试中的 QEMU**。每条 `run-nox-*` 会先构建指定程序，再启动 QEMU；看到输出后，按 **Ctrl+A，再按 X** 退出该次 QEMU，再输入下一条。这不是 GDB 中的 Ctrl+C。
 
@@ -468,7 +425,7 @@ make run-nox-badarg
 
 正常可完成的用例还应观察 `all user-mode processes have quit.` 和 `init check memory pass.`。故意触发异常的测试应结合源码判断退出是否预期。输出只证明相应用例覆盖的行为，不能凭一张 hello 截图声称全部功能通过。
 
-### 8.2 工程整合回归：make grade
+### 工程整合回归：make grade
 
 结束所有占用调试端口的 QEMU 后，在终端 C：
 
@@ -483,7 +440,7 @@ make grade 2>&1 | tee /tmp/lab5-grade.log
 
 `grade` 后若要重新做第 4 节演示，应重新 `make build-hello` 并核对地址。不要把历史提交的评分截图写成本次版本的成绩。
 
-### 8.3 COW 扩展练习的结果与解释
+### COW 扩展练习的结果与解释
 
 如果汇报整份实验的 Challenge，还应单独运行：
 
@@ -503,50 +460,7 @@ cowtest pass.
 
 它展示继承数据、子进程写后读回和父子写隔离。仅有这三行不能单独证明“实现一定使用延迟复制”；还需要源码/页映射证据说明 fork 后先共享只读物理页，写缺页时复制，或在引用计数为 1 时恢复可写权限。
 
-扩展报告应包含：
-
-- fork 前私有可写 → fork 后共享只读/COW → 写缺页后私有可写，以及引用数下降到 1、退出/exec 回收等状态转换；列出 PTE 权限、COW 标记、引用计数和 TLB 更新。
-- 测试代码与实际结果；除了现有写隔离用例，还应说明重复 fork、原只读页不可写、退出/exec 回收、内核向用户缓冲区写回等场景的覆盖情况，未验证的项如实标注。
-- 手册要求的 Dirty COW 类错误与修复解释。可以分析本实现的权限检查、共享页写入与内核写回路径；如果没有复现原漏洞或等价错误，应明确写出分析范围，不能把 `cowtest pass` 当作已复现和修复 Dirty COW。
-
-上述属于扩展练习的交付，与 ecall/sret 双重调试是不同部分。
-
-## 9. 报告与现场展示检查表
+## &
 
 - [ ] 保留一次完整 getpid 往返：B 的 ecall、内核分发、sret 与返回；A 的异常 helper、中断处理、sret helper。
 - [ ] 关键数值能够对应同一次调用：ecall 地址、epc+4、sepc、返回 PC、PID、a0、用户 sp。
-- [ ] 解释 QEMU 模拟硬件与 ucore 内核软件各自做了哪些工作。
-- [ ] 附 QEMU 源码路径与关键处理说明，区分翻译期与运行期。
-- [ ] 说明 TCG 与上次地址翻译实验的联系和差别。
-- [ ] 写实际遇到的调试细节与 AI 协助记录，不编造未发生的对话或数值。
-- [ ] 给出用户 ELF 预置与 exec 装载两个时刻的说明。
-- [ ] 普通程序、整合回归、COW 的证据分别说明对应版本与验证范围。
-- [ ] 在报告补齐整体逻辑、核心模块、spec/prompt、bug 修复、OS 原理对应及未覆盖知识点。
-- [ ] 若提交 Challenge，附代码、用例、设计/状态转换与 Dirty COW 类问题解释。
-- [ ] 保留 lab 注释、核对学号与最终版本，按课程要求提交代码和 Markdown 报告到小组仓库。
-
-AI/调试记录可用以下格式填写：
-
-```text
-现象：在哪个终端、哪个位置、发生了什么（保留原错误）。
-我的判断：我先怀疑什么，依据是什么。
-实际提示词/对话：贴当时使用的内容或链接，不补写成虚构的逐字记录。
-处理：修改了什么命令/断点/解释。
-验证：通过哪些 PC、寄存器、源码或运行输出确认。
-收获：从模拟器软件实现中理解了哪一步硬件语义。
-```
-
-## 10. 本次 README 核对范围
-
-2026-12-03，基于当前工作目录源码（HEAD 为 `c4122c0`），在 `/tmp/lab5-readme-check/code` 的临时副本中，统一使用 `/home/lenovo/riscv-elf-toolchains/bin` 工具链清理并构建 `hello`，使用本机带符号的 QEMU 4.1.1 和 RISC-V GDB 核对了本文客体侧主流程：
-
-| 实际观察位置 | 本次结果 |
-| --- | --- |
-| 用户 ecall 前 | `pc=0x800092`、`a0=18`、`a1–a5=0`、`sp=0x7fffffe0` |
-| 单步 ecall 后 | 停在 `__alltraps+4`；`sepc=0x800092`、`scause=8`；入口换栈指令已执行 |
-| 内核 syscall 入口 | PID 2；保存帧 `epc=0x800096`、`gpr.a0=18` |
-| 恢复入口与 sret 前 | 返回值为 2；`sret=0xffffffffc0200e30`、`sepc=0x800096`，用户 sp 已恢复 |
-| 单步 sret 后 | `pc=0x800096`、`a0=2`、`sp=0x7fffffe0`；PC、PID 返回值、用户 sp 三项比较均为 1 |
-| 后续运行 | 出现 `hello pass.`、`all user-mode processes have quit.` 和 `init check memory pass.` |
-
-本次还核对了 QEMU 的相关源码与运行期函数符号。**此前核对客体流程时缺少宿主 GDB，未实测 A 侧断点命中；现已安装宿主 GDB 12.1，并确认能加载 QEMU 的关键函数符号，A 侧运行期断点流程仍需实际执行。** 本次未重跑整套 grade/COW，不据此更新历史成绩或 Challenge 结论。原工程代码与既有报告未作修改。
