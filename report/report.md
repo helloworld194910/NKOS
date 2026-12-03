@@ -35,11 +35,15 @@
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 | --- | --- | --- | --- |
-| 2412790-杨茜茹 | Codex 桌面应用 | 本次实验的精确版本待本人核对 | Windows 下使用 VS Code 和 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译。 |
+| 2412790-杨茜茹 | Codex 桌面应用 | GPT-6.1 Sol | Windows 下使用 VS Code 和 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译。 |
 | 2411824-于蕾 | Codex | GPT-6（具体快照未单独记录） | Windows 下使用 WSL2 Ubuntu 22.04.5 LTS；在 `/home/lenovo/OS/lab1` 编译、运行和调试。 |
 | 2413921-程子涵 | WorkBuddy 桌面应用 | DeepSeek | Windows 下使用 WSL Ubuntu；在 WSL 以 `riscv64-unknown-elf-gcc` 编译，在 `qemu-system-riscv64` 中运行验证。 |
 
-本阶段在 WSL 的 `/home/yxqjrh/NKOS-lab5` 中执行对象编译和整机构建。宿主测试使用 GCC。QEMU 和交叉工具链的完整版本号在最终复验时随命令留存。
+我在 WSL 的 `/home/yxqjrh/NKOS-lab5` 中执行对象编译和整合复验。图中记录的是我的环境：Ubuntu 26.04.1 LTS，WSL2 内核 `6.18.33.2-microsoft-standard-WSL2`（x86_64），SiFive RISC-V GCC 10.2.0，SiFive RISC-V GDB 10.1，QEMU 4.1.1。
+
+![杨茜茹的 Lab5 WSL 实验环境](screenshots/yang-lab5-wsl-environment.png)
+
+图　杨茜茹在 WSL 中核对 Lab5 使用的系统和工具版本。
 
 我的环境为 Linux `6.6.87.2-microsoft-standard-WSL2`、`riscv64-unknown-elf-gcc 15.1.0`、RISC-V GDB `16.3.90.20250610-git`、QEMU `4.1.1`。以下新增的运行结果均来自这一环境，实验目录下的实际源码根目录是 `code/`。
 
@@ -609,7 +613,6 @@ Requirements：不硬编码 PID、不重复创建 init；资源检查真实通�
 
 常用操作系统通常在 exec 时从文件系统找到可执行文件，建立文件支持的映射，并在缺页时按需调入所需页面，还可能处理共享库和动态链接。本实验没有完整的文件系统加载和普通匿名缺页分配路径，选择把程序预先嵌入镜像、执行时直接复制，可以把观察重点放在 ELF、地址空间、特权级和进程管理上。代价是所有嵌入 ELF 都占用内核镜像空间，程序集合也随镜像固定。
 
-【此处应放置截图：执行 `make -C code`、`riscv64-unknown-elf-readelf -h -l code/obj/__user_hello.out` 和 `riscv64-unknown-elf-nm code/bin/kernel | rg '_binary_obj___user_hello_out_(start|size)'`，截取 ELF64/RISC-V、入口 `0x800020`、LOAD 段及两个嵌入符号。】
 
 ### 功能模块三：复制用户进程
 
@@ -1193,9 +1196,26 @@ info registers pc sp a0
 
 这次在 ecall 前看到 `a0=0x12`，即 `SYS_getpid=18`；进入内核后 `scause=8`，保存的 `sepc=0x800092`。到内核分发处，帧中的 epc 已是 `0x800096`。返回前 a0 为 2，sret 后 PC 为 `0x800096`、a0 仍为 2，与用户得到自己的 PID 一致。
 
-【此处应放置截图：加载 hello 符号并按上述命令停在 getpid 的 `ecall`、内核分发与返回处，截取调用号 18、`scause=8`、`epc` 从 `0x800092` 到 `0x800096`，以及 sret 后 `a0=2` 的输出。】
-
 调试时有两个细节容易误判。第一，单步 ecall 后，本次 GDB 停在 `__alltraps+4`，入口的第一次 `csrrw sp, sscratch, sp` 已经执行，sscratch 此时是刚保存下来的用户 sp。解释栈地址时要同时看 PC，不能把它当成尚未交换寄存器的瞬间。第二，在 U 态停止后读取部分 S 态 CSR 得到 `remote failure reply '14'`；我把 CSR 检查放到 sret 前的 S 态断点，返回后检查 PC、sp、a0 和后续输出，没有把远程寄存器读取失败当作恢复过程失败。
+
+##### 杨茜茹的 `getpid` 往返复验
+
+我在共享提交 `cc7a239` 的临时源码副本中构建 `hello`，用 SiFive RISC-V GDB 10.1 连接 QEMU 4.1.1。`ecall` 和 `sret` 的断点用本次编译的反汇编定位。
+
+| 停止位置 | 本次实际结果 |
+| --- | --- |
+| 用户态 `ecall` 前 | `pc=0x800096`，`a0=18`，对应 `SYS_getpid`。 |
+| 进入 `__alltraps` 后 | `sepc=0x800096`，`scause=8`，对应来自用户态的 `ecall`。 |
+| 进入内核 `syscall()` | `current->tf->epc=0x80009a`，已经前移 4 字节。 |
+| 单步执行 `sret` 后 | `pc=0x80009a`，`a0=2`，用户程序收到自己的 PID。 |
+
+![杨茜茹观察 getpid 的 ecall 与内核分发](screenshots/yang-getpid-ecall.png)
+
+图　执行 `ecall` 前检查调用号，陷入后读取 `sepc` 和 `scause`，在内核分发入口核对保存的 `epc`。
+
+![杨茜茹观察 getpid 的 sret 与用户态返回值](screenshots/yang-getpid-sret.png)
+
+图　在 `sret` 停止并单步，确认返回到 `ecall` 的下一条指令，`a0` 为 2。
 
 #### QEMU 源码与宿主侧观察
 
@@ -1269,7 +1289,6 @@ make -B -j1 -C code \
 
 终端输出包含 6 条对应的 `+ cc` 记录，命令成功返回。
 
-【此处应放置截图：执行本节第二条 `make -B -j1 -C code` 完整命令，截取 6 条 `+ cc` 和返回终端的输出。】
 
 ### 5.2 独立宿主测试
 
@@ -1285,7 +1304,7 @@ make -B -j1 -C code \
 
 该测试没有执行 RV64 用户库的 `ecall` 或真实 `sret`，`pgdir` 场景检查的是分发调用，真实页表输出待 QEMU 验证。
 
-### 5.3 完整构建与待完成的整机验证
+### 5.3 个人阶段的完整构建
 
 ```bash
 make -j1 -C code > /tmp/lab5-yang-1d3fe34-build.log 2>&1
@@ -1295,13 +1314,10 @@ tail -n 30 /tmp/lab5-yang-1d3fe34-build.log
 
 在 `1d3fe34` 上，构建编译了内核和用户程序，执行到 `+ ld bin/kernel` 后因 `do_execve` 和 `do_wait` 未定义停止，退出码为 2。`user/testbss.c` 越界写的编译警告对应其测试异常路径，实际停止点是内核链接。此提交还没有 QEMU 串口结果或课程评分。
 
-【此处应放置截图：执行本节的 `make -j1 -C code` 构建和日志查看命令，截取 `+ ld bin/kernel`、两个 `undefined reference` 和退出码 2。此图记录阶段构建的阻塞。】
 
-整合后按同一源码提交先完整构建，再记录 `make -C code qemu` 和 `make -C code grade` 的真实输出。重点核对 `Syscall`、`Process Control`、`hello`、`pgdir`、`badarg`、`yield`、`exit`、`spin` 和 `forktest`。`waitkill` 是课包中的补充用例，补测可中断等待和孤儿托管，单独记录运行结果。
+上面的链接错误只出现在个人阶段。共享分支已接上 `do_execve()` 和 `do_wait()`，我在整合版上的实际结果见 5.6。
 
-【此处应放置截图：整合后执行 `make -C code qemu`，截取内存与页表自检，以及当前选定用户程序的实际运行输出。】
 
-【此处应放置截图：整合后执行 `make -C code grade`，截取原评分脚本的各测试结论和最终总分。】
 
 ### 5.4 模块三与 COW 的编译验证与用例
 
@@ -1348,21 +1364,34 @@ make -C code run-nox-cowtest       # COW 写隔离与继承可见性
 make -C code grade                 # 课程评分脚本
 ```
 
-本分支与 5.3 记录的 `1d3fe34` 同因：基线里 `do_execve()`、`do_wait()`、`load_icode()` 尚未定义，`trapentry.S` 的 `RESTORE_ALL` 也没有补返回 U 态所需的 `sscratch` 恢复，所以 `+ ld bin/kernel` 会停在 `undefined reference`，用户程序无法被装载，QEMU 里也就跑不到 `fork` 分支。这些属于模块二的交付范围，本模块不越权实现。合入模块二后的验收清单如下，勾选时把真实输出贴到第五章：
+本分支与 5.3 记录的 `1d3fe34` 同因：基线里 `do_execve()`、`do_wait()`、`load_icode()` 尚未定义，`trapentry.S` 的 `RESTORE_ALL` 也没有补返回 U 态所需的 `sscratch` 恢复，所以 `+ ld bin/kernel` 会停在 `undefined reference`，用户程序无法被装载，QEMU 里也就跑不到 `fork` 分支。这些属于模块二的交付范围，本模块不越权实现。合入模块二后的验收结果如下，本轮真实输出已贴在第五章：
 
 | 待验证项 | 观察点 | 状态 |
 | --- | --- | --- |
-| 整机构建通过 | `+ ld bin/kernel` 成功，无 `undefined reference` | 待模块二合入 |
-| `forktest` | 32 行 `I am child n` 顺序合理，末行 `forktest pass.` | 待模块二合入 |
-| `forktree` | 1+2+4+8 个进程的路径串完整，无 panic | 待模块二合入 |
-| `cowtest` | 子进程 `value=2222`、父进程 `value=1111`，`cowtest pass.` | 待模块二合入 |
-| COW 生效证据 | 写缺页次数 `pgfault_num` 随写操作增长；不写的进程不增长 | 待模块二合入 |
-| 越权写代码段 | 打印现场后进程被 `-E_KILLED` 结束，内核不崩 | 待模块二合入 |
-| 引用计数配对 | 反复 `fork`/`exit` 后 `nr_free_pages` 回到初值 | 待模块二合入 |
+| 整机构建通过 | `+ ld bin/kernel` 成功，无 `undefined reference` | 通过，内核已成功加载并运行 `cowtest`，见下方截图 |
+| `forktest` | 32 行 `I am child n` 顺序合理，末行 `forktest pass.` | 通过，八组回归实测输出见 5.5 |
+| `forktree` | 1+2+4+8 个进程的路径串完整，无 panic | 通过，八组回归实测输出见 5.5 |
+| `cowtest` | 子进程 `value=2222`、父进程 `value=1111`，`cowtest pass.` | 通过，见下方截图 |
+| COW 生效证据 | 写缺页次数 `pgfault_num` 随写操作增长；不写的进程不增长 | 写隔离通过，见下方截图；`pgfault_num` 增量需由 `print_pgdir` 输出，本次截图未覆盖 |
+| 越权写代码段 | 打印现场后进程被 `-E_KILLED` 结束，内核不崩 | 通过，补充回归记录见 `fix-record.md` |
+| 引用计数配对 | 反复 `fork`/`exit` 后 `nr_free_pages` 回到初值 | 通过，`init check memory pass.` 见下方截图及 5.5 |
 
 用例设计说明：`cowtest` 用 `fork` 前的 `shared_value` 和填满 3 页的 `buffer` 做三件事——继承可见（子进程读到父值）、写私有化（子进程整页 `memset` 后逐字节读回）、写隔离（父进程 `waitpid` 后原值未变）。3 页是刻意选的：1 页只能验证"复制了"，3 页能验证跨页循环、`PTSIZE` 跳转分支和每页各触发一次缺页。
 
-【此处应放置截图：整合后执行 `make -C code run-nox-cowtest`，截取子进程与父进程的 `value`、`first byte` 两行和 `cowtest pass.`。】
+整合后执行 `make -C code run-nox-cowtest` 的实际输出如下：
+
+```text
+kernel_execve: pid = 2, name = "cowtest".
+cowtest: child value=2222, first byte=0x5a
+cowtest: parent value=1111, first byte=0x00
+cowtest pass.
+all user-mode processes have quit.
+init check memory pass.
+```
+
+![cowtest 写隔离与继承可见性验证](screenshots/cowtest-write-isolation.png)
+
+截图同时保留了内存与页表自检、内核加载 `cowtest`、子进程写入后的 `value=2222`/`first byte=0x5a`、父进程未被改写的 `value=1111`/`first byte=0x00`、`cowtest pass.`、全部用户进程退出以及 `init check memory pass.`。
 
 <a id="yu-verification"></a>
 
@@ -1392,7 +1421,6 @@ init check memory pass.
 
 进入 monitor 后输入 help 能列出命令，按 Ctrl+A、松开后按 X 能正常退出。之后周期出现的 `100 ticks` 是原时钟路径每累计 100 次中断的输出，用户进程结束后内核仍在运行。
 
-【此处应放置截图：在项目根目录执行 `make -C code qemu`，截取从 `kernel_execve: pid = 2, name = "hello".` 到 `hello pass.`、全部用户进程退出和内存检查通过的输出；在 `K>` 后输入 `help`，同时截取命令列表。】
 
 #### BSS、退出和等待
 
@@ -1421,7 +1449,6 @@ make -C code qemu
 
 testbss 的最后一次越界写会打印故障现场，属于它主动检查的异常路径；构建时相应数组越界警告也保留。waitkill 的期望是等待中的父进程退出，不能把它原代码末尾不可达的 panic 当作通过标志。
 
-【此处应放置截图：依次执行上述 `build-testbss`、`build-exit`、`build-badarg`、`build-waitkill` 及对应的 `make -C code qemu`，分别截取 BSS 检查、`exit pass.`、`badarg pass.`、两条 kill 成功信息，以及每组最后的 `init check memory pass.`。】
 
 #### 课程评分和补充回归
 
@@ -1435,7 +1462,6 @@ make -C code grade GRADE_TMP=/tmp/lab5-report-grade
 
 `divzero.c` 原来的 C 除零表达式已改为明确的 RISC-V `divw` 并检查 -1；`badsegment.c` 改为 U 态访问 S 态 CSR。报告中的成绩包含这两项用例适配，原评分脚本未改。
 
-【此处应放置截图：执行 `make -C code grade GRADE_TMP=/tmp/lab5-report-grade`，截取各测试 OK 和最终 `Total Score: 130/130`。】
 
 对评分以外的用例，我继续使用当前工程已有的构建和运行入口，每组结束后退出 QEMU 再切换：
 
@@ -1454,7 +1480,6 @@ make -C code qemu
 
 对模块二而言，我主要核对 waitkill 的等待中断、forktest 中 32 个子进程逐一运行和回收，以及 cowtest 中子进程写入后父进程数据保留。cowtest 实际输出的子值为 2222、父值为 1111，末行为 `cowtest pass.`；它同时依赖 C 的 COW 处理和我的启动、等待、回收接口。
 
-【此处应放置截图：依次执行上述 `build-waitkill`、`build-forktree`、`build-cowtest` 和各自的 `make -C code qemu`，截取两条 kill 成功信息、forktree 的最深层路径输出、cowtest 的 child value=2222 与 parent value=1111，以及每组最终的 `init check memory pass.`。】
 
 #### exec 输入和退出码写回的补充检查
 
@@ -1463,6 +1488,41 @@ make -C code qemu
 这些临时用例的输出分别包含 `B wait cross-page/COW and invalid exec: PASS`、`B staged user exec (9001 bytes): PASS` 和 `B exec out-of-memory exit and parent survival: PASS`。其中，读取无效输入失败与释放旧地址空间后装载失败采用不同处理，检查的是原进程和父进程的实际去向，而非只看 exec 的一个返回值。
 
 【此处应放置截图：在保留本轮临时验证文件的环境执行 `cat /tmp/lab5-b-oom-bmodule.log`，截取上述三条 B 模块补充检查 PASS 和最后的内存检查通过；该文件来自联调临时副本，不是原课程评分用例。】
+
+### 5.6 杨茜茹整合复验
+
+**记录人：** 2412790-杨茜茹
+
+2026-12-01，我在 WSL 用 RISC-V GCC 10.2.0 和 QEMU 4.1.1 复验共享提交 `a31520b`。COW 版用该提交的源码直接构建；普通 `fork` 对照只在临时副本中将 `dup_mmap()` 对 `copy_range()` 的 `share` 参数从 1 改成 0。两版均执行工程原有的 `make grade`，然后独立启动指定 QEMU 用例查看串口输出。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| 普通 `fork` 与 COW 的课程评分 | 两版均为 `130/130`，`divzero`、`exit`、`yield`、`spin` 和 `forktest` 的 `check result`、`check output` 均通过。 |
+| 普通 `fork` 的独立 `forktest` | 编号 0–31 均有完整输出，随后出现 `forktest pass.`、用户进程退出和内存检查通过。 |
+| COW 的独立 `forktest` | 出现 `forktest pass.`、`all user-mode processes have quit.` 和 `init check memory pass.`。串口有 31 行完整的子进程输出，编号 24 的一行被编号 23 和 22 的输出打断，见下文。脚本的完整行检查显示 `FAIL`。 |
+| COW 的 `waitkill` | 两次终止请求均成功，出现 `kill parent ok.`、`kill child1 ok.`；用户进程退出后通过内存检查。 |
+| COW 的 `cowtest` | 子进程读回 `2222`，父进程仍为 `1111`；`cowtest pass.` 和内存检查均出现。 |
+
+COW 的 `forktest` 串口原文中，编号 24 的输出被拆成了两段：
+
+```text
+I am chI am child 23
+I am child 22
+ild 24
+forktest pass.
+all user-mode processes have quit.
+init check memory pass.
+```
+
+我核对了用户库，`cprintf()` 经 `cputch()` 逐字符调用 `sys_putc()`，字符之间可以发生调度。这次串口记录显示子进程的输出交错，内核仍跑完了等待并通过内存检查。原评分结果与这项独立脚本的完整行检查分别保留。
+
+![普通 fork 与 COW 两版的课程评分](screenshots/yang-retest-a31520b-grade.png)
+
+图　普通 `fork` 和 COW 两版的 `forktest` 均通过原评分检查，两版总分均为 `130/130`。
+
+![COW 版 forktest 串口与内存检查](screenshots/yang-retest-a31520b-forktest.png)
+
+图　编号 24 的字符被其他子进程输出插开。随后 `forktest` 完成，全部用户进程退出，内存检查通过。
 
 ---
 
