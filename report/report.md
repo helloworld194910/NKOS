@@ -869,7 +869,6 @@ COW 不是"免费"，它把成本从 `fork` 挪到了第一次写。把两条路
 
 两种实现都要遍历 VMA 和已有叶映射，当前 `copy_range()` 还会逐页查询；COW 的主要收益是省去 fork 时的物理数据页分配和整页复制，不能据此声称遍历复杂度已经降为常数。本实验的 forktest 是连续创建子进程后退出，forktree 是递归创建并打印，两者均不调用 exec；它们主要验证创建、调度及回收。fork 后很快 exec 是 COW 的一般受益场景，不能写成这两个用例的行为。
 
-现有记录支持功能正确性和资源回收结论，尚无统一测量条件下的 fork 耗时或 COW 处理次数对比，因此不报告加速比。若补测，应分别记录数据页复制次数、就地恢复次数和总耗时，不能把 `pgfault_num` 直接当作复制次数。
 
 #### 测试用例
 
@@ -1085,21 +1084,6 @@ QEMU 将整个镜像放入从 `0x80200000` 开始的模拟物理内存，内嵌�
 
 #### QEMU 源码与宿主侧观察
 
-我阅读的是本机 `/home/lenovo/qemu-4.1.1/target/riscv/` 下的源码。这个版本中，ecall 和 sret 分别经过下列路径：
-
-| 阶段 | 源码位置 | 我核对的处理 |
-| --- | --- | --- |
-| ecall 翻译 | `insn_trans/trans_privileged.inc.c` 的 `trans_ecall()` | 生成异常处理代码，结束当前翻译块。 |
-| 生成异常调用 | `translate.c` 的 `generate_exception()` | 保存客体 PC，生成 `helper_raise_exception` 的调用。 |
-| ecall 执行 | `op_helper.c` 的 `helper_raise_exception()`、`riscv_raise_exception()` | 设置 `exception_index` 并退出当前 CPU 执行循环。 |
-| 陷入 S 态 | `cpu_helper.c` 的 `riscv_cpu_do_interrupt()` | 根据原特权级修正 ecall 原因，检查委托，保存 sepc/scause，更新 SIE/SPIE/SPP，并把 PC 指向 stvec。 |
-| sret 翻译 | `insn_trans/trans_privileged.inc.c` 的 `trans_sret()` | 生成 `helper_sret` 调用，结束当前翻译块。 |
-| sret 执行 | `op_helper.c` 的 `helper_sret()` | 检查执行权限、读取 sepc 和 SPP、按 SPIE 恢复中断使能、改变特权级并返回目标 PC。 |
-
-源码中的 `trans_*` 处理的是翻译阶段，`helper_*` 是生成后的代码在运行时调用的函数。TCG 将 RISC-V 客体指令翻译成宿主指令并缓存为翻译块，因此重复执行某条指令时，翻译函数的断点不一定再次触发；观察实际特权级切换应重点看运行期 helper。
-
-上次实验关注的虚拟地址到物理地址转换属于 guest 地址空间的解释，和指令翻译有不同的输入输出。但被执行的访存指令同样经过 TCG，生成的宿主代码再结合软件 TLB/SoftMMU 完成访存。因此两次实验都涉及动态翻译，观察点分别落在访存地址解释与异常/返回语义上。
-
 ##### 1. 用户 ecall 前：核对调用号和参数
 
 ![用户 getpid 在 ecall 前停止并检查寄存器](images/gdb-ecall.png)
@@ -1188,7 +1172,6 @@ sret 前实际寄存器为：`sp=0x7fffffe0`、`a0=2`、`sepc=0x800096`、`sstat
 
 右侧部分 CSR 出现 `remote failure reply '14'`，但随后单独读取 PC、sp、a0 成功，程序也正常完成，因此这些寄存器读取失败本身不足以判定内核执行失败。左侧的 `K>` 是 hello 结束后进入的 ucore 内核监视器提示符，不是宿主 GDB；在它后面输入 `tbreak` 不会设置 GDB 断点。连续的 `100 ticks` 是内核仍在运行时的时钟输出。
 
-本轮新增截图补齐了 `helper_raise_exception`、`riscv_cpu_do_interrupt`、`helper_sret` 的宿主命中证据，并与客体的异常入口、epc 前移、返回值恢复和用户态继续执行对应起来。TCG 的说明现在有 `code_gen_buffer`/`cpu_tb_exec` 的运行期调用栈支持；`trans_ecall/trans_sret` 的翻译期断点，以及 sret helper 执行后的特权级与状态位直接打印，仍未出现在本轮截图中。首次进入用户态的记录也继续与这次 getpid 往返区分。
 
 ## 五、测试与验证
 
@@ -1208,7 +1191,6 @@ zig cc -target riscv64-freestanding -mcmodel=medany -O2 -std=gnu99 \
   -fno-stack-protector -ffunction-sections -fdata-sections -c <源文件> -o <目标>
 ```
 
-早期对象编译发现 `__slob_free_pages()` 将整数地址直接传给 `kva2page(void *)` 的诊断差异。当前代码已显式转换，不能继续把它列为未修复问题。模块二合入后的整机入口为：
 
 ```bash
 make -C code run-nox-forktest
