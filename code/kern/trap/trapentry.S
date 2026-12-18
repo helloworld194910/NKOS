@@ -66,15 +66,67 @@ _save_context:
     .endm
 
     .macro RESTORE_ALL
+    LOCAL _restore_supervisor
+    LOCAL _restore_csrs
 
-    #lab5:填写你在lab5中实现的代码
+    #lab3：填写你在lab3中实现的代码，并进行修改补�
+
+    # 2411824: U 态保存下次陷入的内核栈锚点，S 态使用当前内核栈。
+    # 2412790: restore return CSRs before restoring temporary GPRs.
+    LOAD s0, 32*REGBYTES(sp)
+    LOAD s1, 33*REGBYTES(sp)
+    andi s2, s0, SSTATUS_SPP
+    bnez s2, _restore_supervisor
+    addi s2, sp, 36*REGBYTES
+    csrw sscratch, s2
+    j _restore_csrs
+_restore_supervisor:
+    csrw sscratch, zero
+_restore_csrs:
+    csrw sstatus, s0
+    csrw sepc, s1
+    LOAD x1, 1*REGBYTES(sp)
+    LOAD x3, 3*REGBYTES(sp)
+    LOAD x4, 4*REGBYTES(sp)
+    LOAD x5, 5*REGBYTES(sp)
+    LOAD x6, 6*REGBYTES(sp)
+    LOAD x7, 7*REGBYTES(sp)
+    LOAD x8, 8*REGBYTES(sp)
+    LOAD x9, 9*REGBYTES(sp)
+    LOAD x10, 10*REGBYTES(sp)
+    LOAD x11, 11*REGBYTES(sp)
+    LOAD x12, 12*REGBYTES(sp)
+    LOAD x13, 13*REGBYTES(sp)
+    LOAD x14, 14*REGBYTES(sp)
+    LOAD x15, 15*REGBYTES(sp)
+    LOAD x16, 16*REGBYTES(sp)
+    LOAD x17, 17*REGBYTES(sp)
+    LOAD x18, 18*REGBYTES(sp)
+    LOAD x19, 19*REGBYTES(sp)
+    LOAD x20, 20*REGBYTES(sp)
+    LOAD x21, 21*REGBYTES(sp)
+    LOAD x22, 22*REGBYTES(sp)
+    LOAD x23, 23*REGBYTES(sp)
+    LOAD x24, 24*REGBYTES(sp)
+    LOAD x25, 25*REGBYTES(sp)
+    LOAD x26, 26*REGBYTES(sp)
+    LOAD x27, 27*REGBYTES(sp)
+    LOAD x28, 28*REGBYTES(sp)
+    LOAD x29, 29*REGBYTES(sp)
+    LOAD x30, 30*REGBYTES(sp)
+    LOAD x31, 31*REGBYTES(sp)
+    # Restore sp last; all earlier loads use the trapframe base.
+    LOAD x2, 2*REGBYTES(sp)
     .endm
 
     .globl __alltraps
 __alltraps:
     SAVE_ALL
 
-    #lab3:填写你在lab3中完成的代码
+    #lab3:填写你在lab3中实现的代码
+
+    mv a0, sp
+    call trap
     # sp should be the same as before "jal trap"
 
     .globl __trapret
@@ -82,7 +134,7 @@ __trapret:
     RESTORE_ALL
     # return from supervisor call
     sret
- 
+
     .globl forkrets
 forkrets:
     # set stack to this new process's trapframe

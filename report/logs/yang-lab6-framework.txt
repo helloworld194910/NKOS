@@ -1,0 +1,27 @@
+Source: /tmp/lab6-A-cfah8iuo/qemu.log
+check_alloc_page() succeeded!
+check_pgdir() succeeded!
+check_boot_pgdir() succeeded!
+check_vma_struct() succeeded!
+check_vmm() succeeded.
+sched class: A_test_only
+++ setup timer interrupts
+kernel_execve: pid = 2, name = "priority".
+set priority to 6
+A: tick reached scheduler
+set priority to 1
+main: fork ok,now need to wait pids.
+set priority to 2
+set priority to 3
+set priority to 4
+set priority to 5
+main: pid 3, acc 408000, time 2020
+main: pid 4, acc 408000, time 2020
+main: pid 5, acc 412000, time 2020
+main: pid 6, acc 408000, time 2020
+main: pid 7, acc 400000, time 2020
+main: wait pids over
+sched result: 1 1 1 1 1
+all user-mode processes have quit.
+init check memory pass.
+PASS: framework smoke test, 5 children, temporary scheduler only

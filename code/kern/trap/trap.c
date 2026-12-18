@@ -13,20 +13,10 @@
 #include <syscall.h>
 #include <error.h>
 #include <sched.h>
+#include <proc.h>
 #include <sync.h>
 #include <sbi.h>
-#include <proc.h>
 
-#define TICK_NUM 100
-
-static void print_ticks()
-{
-    cprintf("%d ticks\n", TICK_NUM);
-#ifdef DEBUG_GRADE
-    cprintf("End of Test.\n");
-    panic("EOT: kernel seems ok.");
-#endif
-}
 
 /* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
 void idt_init(void)
@@ -50,6 +40,7 @@ bool trap_in_kernel(struct trapframe *tf)
 void print_trapframe(struct trapframe *tf)
 {
     cprintf("trapframe at %p\n", tf);
+    // cprintf("trapframe at 0x%x\n", tf);
     print_regs(&tf->gpr);
     cprintf("  status   0x%08x\n", tf->status);
     cprintf("  epc      0x%08x\n", tf->epc);
@@ -95,12 +86,106 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab6 function1-2 YOUR CODE update interrupt_handler
+//lab3 请补充你在lab3中的代码
 
-void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
+void interrupt_handler(struct trapframe *tf) {
+    const uintptr_t bit = (uintptr_t)1 << (sizeof(tf->cause) * 8 - 1);
+    switch (tf->cause & ~bit) {
+    case IRQ_S_SOFT:
+        clear_csr(sip, MIP_SSIP);
+        break;
+    case IRQ_S_TIMER:
+        //lab6 function1-2 2412790 update interrupt_handler
+        clock_set_next_event();
+        ++ticks;
+        if (current != NULL) {
+            sched_class_proc_tick(current);
+        }
+        break;
+    default:
+        print_trapframe(tf);
+        break;
+    }
+    // An asynchronous interrupt must not advance the saved PC.
+}
 
+static int exception_inst_length(uintptr_t epc) {
+    uint16_t low16 = *(const uint16_t *)epc;
 
-//lab5 请补充你在lab5中的代码
+    if ((low16 & 0x3) != 0x3) {
+        return 2; /* 16 位压缩指令 */
+    }
+    if ((low16 & 0x1f) != 0x1f) {
+        return 4; /* 32 位指令 */
+    }
+    return 0; /* >= 48 位指令：本实验不支持 */
+}
+
+//lab5 function1 2412790: user system-call entry and fault handling.
+//lab5 function3 2413921: 在这里插入 COW 写缺页分支。
+void exception_handler(struct trapframe *tf) {
+    if (!trap_in_kernel(tf)) {
+        if (tf->cause == CAUSE_USER_ECALL) {
+            /* fork copies this frame; its child must also resume after ecall. */
+            tf->epc += 4;
+            syscall();
+            return;
+        }
+        /* 可恢复的 COW 写缺页必须在"用户异常一律结束进程"之前处理。
+         * 只有 do_cow_pgfault 明确返回 0 才继续执行，其余情况保持原策略：
+         * 打印现场并让当前进程退出，不能把非法写当成可恢复缺页吞掉。 */
+        if (tf->cause == CAUSE_STORE_PAGE_FAULT && current != NULL &&
+            do_cow_pgfault(current->mm, tf->tval) == 0) {
+            return; /* 页已私有化，sret 后重新执行这条 store */
+        }
+        print_trapframe(tf);
+        do_exit(-E_KILLED);
+        return;
+    }
+    /* 内核态也可能代表用户写入用户内存（copy_to_user），同样可能命中只读 COW 页。
+     * 只有确认是 COW 页才恢复，其余内核缺页保持原有诊断路径，不掩盖真实错误。 */
+    if (tf->cause == CAUSE_STORE_PAGE_FAULT && current != NULL &&
+        current->mm != NULL && do_cow_pgfault(current->mm, tf->tval) == 0) {
+        return;
+    }
+    uintptr_t epc = tf->epc;
+    int len;
+
+    switch (tf->cause) {
+    case CAUSE_ILLEGAL_INSTRUCTION:
+        /* 按规定先打印原故障地址，再根据编码跳过 2/4 字节。
+         * 不直接依赖 badvaddr/stval 解码，因为其内容未必提供完整指令。 */
+        cprintf("Illegal instruction at %p\n", (void *)epc);
+        len = exception_inst_length(epc);
+        if (len == 2 || len == 4) {
+            tf->epc = epc + len;
+        } else {
+            /* 长度无法确认（>= 48 位）：不擅自推进，仅诊断兜底。 */
+            print_trapframe(tf);
+        }
+        break;
+
+    case CAUSE_BREAKPOINT:
+        /* ebreak 与 c.ebreak 的原因码相同，但长度可分别为 4/2 字节；
+         * 必须读取实际编码，确保返回落到紧随断点后的指令边界。 */
+        cprintf("Breakpoint at %p\n", (void *)epc);
+        len = exception_inst_length(epc);
+        if (len == 2 || len == 4) {
+            tf->epc = epc + len;
+        } else {
+            /* 长度无法确认（>= 48 位）：不擅自推进，仅诊断兜底。 */
+            print_trapframe(tf);
+        }
+        break;
+
+    default:
+        /* 其他未要求恢复的同步异常：只打印，不读取 epc 处指令，
+         * 即使测试帧 epc=0 也不会在此取指。现场不变意味着这里只做
+         * 诊断兜底，真实故障返回后仍可能重复发生，尚无通用恢复策略。 */
+        print_trapframe(tf);
+        break;
+    }
+}
 
 
 static inline void trap_dispatch(struct trapframe *tf)
