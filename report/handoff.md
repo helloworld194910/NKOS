@@ -14,3 +14,9 @@
 - FIFO 复用上述五个接口，独立定义调度类。合并时保留 schedule 的通用流程，核对 sched_init 最终绑定。正式评分依赖 RR 和 Stride 两个对象。
 - 我已用临时类验证内存自检、时钟回调、priority 启动、五个子进程返回及内存回收。临时类只在副本中使用。请把[框架素材](report.md)和[规格整理稿](prompt.md)纳入对应章节，核对实际提示词记录。
 - 请回传整合提交号和实际运行方式。如发现框架异常，请附所选策略、复现命令与首条错误。我负责复核公共路径。
+
+## 2413921-程子涵 · RR 与 Stride 交接
+
+- `lab6_cheng` 从 `lab6_yang` 的 `605482f` 建立，已包含公共框架 `723574e`。`e734bb4` 实现 RR 和 Stride 两个类，`3d13127` 单独修改 `sched_init()` 的绑定点。B 若已接入 FIFO，可先合入 `e734bb4`，再在自己分支的绑定点决定默认类。
+- `default_sched_class` 和 `stride_sched_class` 都参与编译。当前默认 Stride，`make -C code clean` 后以 `DEFS=-DLAB6_SCHED_RR` 构建可切换到 RR。用 `RR_scheduler` 或 `stride_scheduler` 启动打印确认实际绑定。
+- `3d13127` 的两种策略均完成 `priority` 并通过内存回收。RR 的 GDB 切换记录每 5 tick 轮转一次。课程 `make grade` 得分 `60/60`，注入的 RR 和 Stride 测试均输出 `PASS`。工具版本、命令、两组工作量、回绕证明和测试链接见[报告](report.md#52-rr-运行验证)和[小组提示词](prompt.md#功能模块二round-robin)。

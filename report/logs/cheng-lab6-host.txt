@@ -1,0 +1,7 @@
+$ gcc -std=gnu99 -O2 -Wall -Wextra -Wno-unused-parameter -D__riscv_xlen=64 -Icode/libs -Icode/kern/debug -Icode/kern/process -Icode/kern/schedule -Icode/kern/trap -Icode/kern/mm report/tests/cheng-sched.c code/kern/schedule/default_sched.c code/kern/schedule/default_sched_stride.c -o /tmp/cheng-sched
+$ /tmp/cheng-sched
+RR dispatch: 101 102 101 102
+RR empty queue, duplicate enqueue, timing and queue ownership: PASS
+Stride wrap: (0xfffffffe, 0xffffffff) -> pick A, A = 98 -> pick B: PASS
+Stride queue ownership, extreme weights, and time slice expiration: PASS
+Stride dispatches with weights 1..5: 1000 2000 3000 4000 5000 (PASS)
