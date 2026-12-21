@@ -1,6 +1,6 @@
 # Lab6 进程调度｜小组提示词
 
-## 功能模块一　调度框架与前序迁移
+## 功能模块一 调度框架与前序迁移
 
 **负责人：** 2412790-杨茜茹
 
@@ -110,7 +110,7 @@ clock_set_next_event 设置下次时钟，ticks 为全局计数。sched_class_pr
 - **Case 2**　睡眠、僵尸进程不重新入队，空队列选 idle，不对空指针执行 dequeue。
 - **Requirements**　保持队列操作处于本地中断保护范围内，保留 sched_init 的默认绑定和 wakeup_proc。验证空队列、唤醒与等待回收。
 
-## 功能模块二：Round Robin
+## 功能模块二 Round Robin
 
 **负责人：** 2413921-程子涵
 
@@ -191,7 +191,7 @@ static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 
 **实际修订记录**　首次整机编译在公共基线的 `fence.i` 指令处报缺少 `zifencei`，改用 `-march=rv64gc_zicsr_zifencei` 重新编译。独立测试补上 PCB 依赖的 `code/kern/mm` 头文件路径。评分复现参数见[测试与验证](report.md#五测试与验证)。
 
-## 功能模块三：Stride Scheduling
+## 功能模块三 Stride Scheduling
 
 **负责人：** 2413921-程子涵
 
@@ -302,29 +302,3 @@ static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 - **Requirements**　用原版 `make grade` 验证两类接口。把短窗口 `priority` 的累计工作量与固定竞争集合的长程选取次数分别记录，保留真实输出和复现命令。
 
 **实际修订记录**　评分脚本用 `print-qemu` 读取小写变量 `qemu`。补上变量后，GDB 仍因未识别 RISC-V 目标而在握手时出错，改用显式加载 RISC-V ELF 的 GDB 适配脚本复测。短窗口的累计工作量与固定集合的长程选取次数分别记录，并在临时副本延长用户程序测量窗口复核。[实际命令与输出](report.md#53-stride-运行验证)
-
-## Challenge 1：其他基本调度算法
-
-**负责人：** 【B 填写学号和姓名】
-
-[PROMPT]
-
-【B 填写实际任务、算法思路、操作及输出要求。明确必须修改真实文件。范围包括 FIFO 及实际追加的算法、接入位置和测试负载。】
-
-[RELY]
-
-【B 按当前工程填写已有接口、字段、宏与调用约定。】
-
-[GUARANTEE]
-
-【B 列出全部接口签名、注册与接入点、允许和禁止修改的范围。】
-
-[SPECIFICATION]
-
-【B 按函数填写 Pre-Condition、Post-Condition、Case 1、Case 2 及其他边界、Requirements 和验收方法。】
-
-【B 补实际修订记录。独立的新增任务按上述四段另列。】
-
-## Challenge 2：CFS（选做）
-
-【若实施，由实际负责人补充完整四段式提示词。】
