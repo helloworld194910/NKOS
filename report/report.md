@@ -317,13 +317,11 @@ FIFO 实现、对照负载和 SJF 的完整要求及边界用例见[Challenge 1 
 
 ## 五、测试与验证
 
-### 5.1 杨茜茹 · 调度框架独立验证
+### 5.1 调度框架独立验证
 
 我执行了 `make -B -k -j1 -C code`。公共基线的源文件通过编译，正式链接还需要 default_sched_class。我随后运行 `python3 check_runtime.py`，在临时工程中用每个节拍请求调度的测试类运行 priority。测试类会断言入队进程为普通可运行进程、节点未重复挂接，出队时检查队列归属。
 
-【此处应放置截图：在仓库根目录执行 `cat report/logs/yang-lab6-framework.txt`，展示框架独立验证留存的 `sched class: A_test_only`、`A: tick reached scheduler`、五个子进程返回及 `init check memory pass.`。】
-
-[原始截图](images/yang-lab6-framework-qemu.png)
+![杨茜茹的调度框架独立验证截图](images/yang-lab6-framework-qemu.png)
 
 图　[独立验证日志摘要](logs/yang-lab6-framework.txt)。时钟回调打印 A: tick reached scheduler。父进程收到了 PID 3～7 的五份计算结果，累计工作量依次为 408000、408000、412000、408000、400000。父进程打印的时间均为 2020 ms。随后观察到 all user-mode processes have quit 和 init check memory pass。测试类没有按优先级分配时间，1 1 1 1 1 只描述本次负载结果。
 
@@ -333,7 +331,7 @@ FIFO 实现、对照负载和 SJF 的完整要求及边界用例见[Challenge 1 
 
 **负责人：** 2413921-程子涵
 
-调度代码版本 `3d13127`。原始截图使用 `/usr/bin` 中的 RISC-V GCC 14.2.0。以下复拍命令使用当前 `PATH` 中的 RISC-V 工具链。测试结束后 QEMU 会进入监视器，`timeout` 会在 15 秒时结束它。截图末尾的 `Terminated` 出现在内存回收检查通过之后。
+调度代码版本 `3d13127`。原始截图使用 `/usr/bin` 中的 RISC-V GCC 14.2.0。以下复现命令使用当前 `PATH` 中的 RISC-V 工具链。测试结束后 QEMU 会进入监视器，`timeout` 会在 15 秒时结束它。截图末尾的 `Terminated` 出现在内存回收检查通过之后。
 
 ```sh
 lab6_tools=('CC=riscv64-unknown-elf-gcc -march=rv64gc_zicsr_zifencei')
@@ -343,9 +341,7 @@ timeout 15s make -C code "${lab6_tools[@]}" DEFS=-DLAB6_SCHED_RR qemu 2>&1 |
     sed -u -n '/^sched class:/,/^init check memory pass\./p'
 ```
 
-【此处应放置截图：执行本节 RR 构建与 QEMU 命令，看到 `sched class: RR_scheduler`、`sched result: 1 1 1 1 1` 和 `init check memory pass.`。】
-
-[原始截图](images/cheng-lab6-rr-qemu.png)
+![程子涵的 RR 启动与 priority 运行截图](images/cheng-lab6-rr-qemu.png)
 
 图　程子涵的 WSL 终端截图。启动打印 `RR_scheduler`，PID 3～7 的 `acc` 依次为 `836000 828000 824000 844000 828000`，程序输出 `sched result: 1 1 1 1 1`。子进程全部退出并通过内存回收检查。[同一代码版本的独立复测串口记录](logs/cheng-lab6-rr.txt)
 
@@ -373,9 +369,7 @@ timeout 15s make -C code "${lab6_tools[@]}" qemu 2>&1 |
     sed -u -n '/^sched class:/,/^init check memory pass\./p'
 ```
 
-【此处应放置截图：执行本节 Stride 构建与 QEMU 命令，看到 `sched class: stride_scheduler`、子进程优先级、各进程累计工作量及 `init check memory pass.`。】
-
-[原始截图](images/cheng-lab6-stride-qemu.png)
+![程子涵的 Stride 启动与 priority 运行截图](images/cheng-lab6-stride-qemu.png)
 
 图　程子涵的 WSL 终端截图。启动打印 `stride_scheduler`，进程正常退出并通过内存回收检查。下表按截图中的 PID 顺序列出累计工作量。[同一代码版本的独立复测串口记录](logs/cheng-lab6-stride.txt)
 
@@ -400,9 +394,7 @@ make -C code "${lab6_tools[@]}" \
 grep -E '\[Test (RR|Stride) Scheduler\] PASS' "$LAB6_GRADE_SERIAL_PATH"
 ```
 
-【此处应放置截图：执行本节评分命令，或按 5.5 的 RISC-V GDB 命令复跑，看到 `Total Score: 60/60` 和 RR、Stride 两条 `PASS`。】
-
-[原始截图](images/cheng-lab6-grade.png)
+![程子涵的课程评分截图](images/cheng-lab6-grade.png)
 
 图　程子涵的 WSL 终端截图，记录 `Total Score: 60/60`、`[Test RR Scheduler] PASS` 和 `[Test Stride Scheduler] PASS`。
 
@@ -417,13 +409,20 @@ grep -E '\[Test (RR|Stride) Scheduler\] PASS' "$LAB6_GRADE_SERIAL_PATH"
 从仓库根目录执行以下命令。脚本会分别清理、构建内核并保存每轮原始串口输出。
 
 ```sh
+cd "$(git rev-parse --show-toplevel)"
 for policy in fifo rr sjf stride; do
     sh report/tests/sched-bench.sh "$policy" long-first 3
     sh report/tests/sched-bench.sh "$policy" short-first 3
 done
 ```
 
-【此处应放置截图：执行上面的对照实验命令，截取各策略的 `run job pid work ready first exit first_order dispatches response_ms turnaround_ms` 表头、任务明细，以及 `samples=9` 的汇总行。长任务先创建组可重点截取 FIFO、RR 和 SJF 的结果。】
+![FIFO 与 RR 长短任务对照的实测输出](images/challenge1.png)
+
+![RR 与 SJF 长短任务对照的后续实测输出](images/challenge2.png)
+
+![Stride 长短任务对照的实测输出](images/challenge3.png)
+
+以上三张截图来自同条件复测。第一张同时显示长任务先创建时 FIFO 和 RR 的汇总值，平均首次响应时间从 133.3 ms 降至 36.7 ms。下表按归档日志的 24 轮结果统计，复测中个别任务的周转时间有约一个 tick 的波动。
 
 本次每组的三轮任务时间一致。表中任务按创建顺序编号，各任务单元格为「响应 / 周转」，右侧两列统计该组 9 个任务的「均值 / 最大值」，单位均为 ms。
 
@@ -442,8 +441,6 @@ done
 
 SJF 的长任务先创建组中，实际派发顺序为任务 1、2、0。两个同样短的任务保持创建顺序，长任务从 tick 4 到 tick 23 只派发一次。在单核上，本负载的父进程不会在非抢占子进程开始后并行创建任务。我用宿主机用例补测了长任务已经派发、短任务随后入队的场景，经过多个时钟节拍，长任务的 `need_resched` 仍为 0。Stride 的两组派发顺序恰为任务 2、1、0。这里的任务权重相同，顺序来自初始 stride 相同时的斜堆选取，不能据此推断 Stride 会按任务长度排序。
 
-【此处应放置截图：执行 5.5 中的宿主机测试命令，看到 `FIFO order, requeue, ownership and non-preemptive tick: PASS` 和 `SJF shortest job, stable ties, unknown estimates and non-preemptive tick: PASS`。】
-
 ### 5.5 最终集成与评分
 
 **负责人：** 2411824-于蕾
@@ -460,29 +457,18 @@ SJF 的长任务先创建组中，实际派发顺序为任务 1、2、0。两个
 FIFO 和 SJF 下，先运行的子进程持续占用 CPU，后运行的子进程到手时已接近原版程序的全局时间截止点。表中的 0 是将累计工作量比四舍五入后的结果，串口记录中五个子进程均已运行和退出。SJF 在这组原版负载中没有预先登记的迭代数，因而按 FIFO 次序选择。
 
 ```sh
+cd "$(git rev-parse --show-toplevel)"
 for policy in rr stride fifo sjf; do
     sh report/tests/sched-bench.sh "$policy" priority 1
 done
 ```
 
-【此处应放置截图：执行上面的原版 `priority` 回归命令，从其打印的 `log_dir` 打开各自的 `run-1.txt`，运行 `grep -E 'sched class:|sched result:|all user-mode processes have quit|init check memory pass' <日志路径>`，看到四种实际策略名、各自的 `sched result` 及退出和回收通过。】
-
-宿主机测试直接调用策略回调，可用以下命令复现。
-
-```sh
-gcc -std=gnu99 -O2 -Wall -Wextra -Werror -D__riscv_xlen=64 \
-    -Icode/libs -Icode/kern/debug -Icode/kern/process -Icode/kern/schedule \
-    -Icode/kern/trap -Icode/kern/mm report/tests/fifo-sched.c \
-    code/kern/schedule/fifo_sched.c code/kern/schedule/sjf_sched.c \
-    -o /tmp/lab6-b-sched-tests
-/tmp/lab6-b-sched-tests
-```
-
-我额外验证了两个策略宏同时定义时会被编译器拒绝。将基准宏与 `TEST=hello` 一同传入后，内核启动的是 `hello`，串口未出现基准记录，回收也通过。
+宿主机的 FIFO、SJF 回调用例及策略宏冲突、`TEST=hello` 的启动检查均通过，结果已归档。
 
 课程评分使用不带策略和基准宏的内核。我的工具链需要在 `-march` 中显式带上 `zifencei`，评分时用本机的 RISC-V GDB 预先加载内核 ELF，再执行原有评分脚本。实际得分为 **60/60**，两个策略测试均通过。
 
 ```sh
+cd "$(git rev-parse --show-toplevel)"
 lab6_grade_dir=$(mktemp -d /tmp/lab6-b-grade.XXXXXX)
 cat > "$lab6_grade_dir/gdb.sh" <<'SH'
 #!/bin/sh
@@ -496,7 +482,9 @@ make -C code GRADE_TMP="$lab6_grade_dir/tree" \
 grep -E '\[Test (RR|Stride) Scheduler\] PASS|init check memory pass' "$LAB6_GRADE_SERIAL_PATH"
 ```
 
-【此处应放置截图：执行上面的 `make grade` 和 `grep` 命令，看到 `Total Score: 60/60`、`[Test RR Scheduler] PASS`、`[Test Stride Scheduler] PASS` 和 `init check memory pass.`。】
+![最终集成评分与 QEMU 串口关键输出](images/集成.png)
+
+图　以提交 `ebfa380` 复跑课程评分，摘录了实际评分终端和 QEMU 串口输出。总分为 `60/60`，RR、Stride 两项测试均通过，原版 `priority` 正常退出并通过内存回收检查。
 
 24 轮基准、四组普通启动、宿主机测试和评分的原始输出见[成员 B 实验记录](tests/sched-bench-results.txt)。
 
