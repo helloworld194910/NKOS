@@ -142,9 +142,9 @@ void schedule(void);                                // kern/schedule/sched.c
 
 **最终结果：**
 
-- ✅ 前几章的源文件编译通过，`make -B -k -j1 -C code` 能完成框架构建；
-- ✅ 临时调度类在 QEMU 中完成独立验证：内存自检、时钟回调、`priority` 五个子进程运行、退出和内存回收全部通过（见 [5.1](#51-调度框架独立验证)）；
-- ✅ 我补的 `alloc_proc()`、`interrupt_handler()`、`schedule()` 在接入 RR/Stride 后通过了课程 `make grade`，得分 60/60。
+- 前几章的源文件编译通过，`make -B -k -j1 -C code` 能完成框架构建；
+- 临时调度类在 QEMU 中完成独立验证：内存自检、时钟回调、`priority` 五个子进程运行、退出和内存回收全部通过（见 [5.1](#51-调度框架独立验证)）；
+- 我补的 `alloc_proc()`、`interrupt_handler()`、`schedule()` 在接入 RR/Stride 后通过了课程 `make grade`，得分 60/60。
 
 **关键改进点总结：**
 
@@ -346,10 +346,10 @@ static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 
 **最终结果：**
 
-- ✅ 编译通过，QEMU 启动打印 `sched class: RR_scheduler`；
-- ✅ 原版 `priority` 正常轮转并退出，GDB 记录前三轮 `3 → 4 → 5 → 6 → 7` 每 5 tick 切换一次；
-- ✅ 宿主机边界测试覆盖空队列、双进程轮转、重复入队、队列归属、合法剩余时间片保留、耗尽重调度和超限重置；
-- ✅ 课程评分 `[Test RR Scheduler] PASS`，总分 60/60。
+- 编译通过，QEMU 启动打印 `sched class: RR_scheduler`；
+- 原版 `priority` 正常轮转并退出，GDB 记录前三轮 `3 → 4 → 5 → 6 → 7` 每 5 tick 切换一次；
+- 宿主机边界测试覆盖空队列、双进程轮转、重复入队、队列归属、合法剩余时间片保留、耗尽重调度和超限重置；
+- 课程评分 `[Test RR Scheduler] PASS`，总分 60/60。
 
 **关键改进点总结：**
 
@@ -503,11 +503,11 @@ void sched_init(void);   // 切换默认绑定策略
 
 **最终结果：**
 
-- ✅ 编译通过，QEMU 启动打印 `sched class: stride_scheduler`；
-- ✅ 原版 `priority` 正常运行并退出，所有子进程通过内存回收检查；
-- ✅ 宿主机测试通过 32 位回绕、非根删除、零优先级、极大权重和 15,000 次权重选取测试；
-- ✅ 长窗口验证得到 `1.00 : 1.90 : 2.83 : 3.77 : 4.63` 的份额比例；
-- ✅ 课程评分 `[Test Stride Scheduler] PASS`，总分 60/60。
+- 编译通过，QEMU 启动打印 `sched class: stride_scheduler`；
+- 原版 `priority` 正常运行并退出，所有子进程通过内存回收检查；
+- 宿主机测试通过 32 位回绕、非根删除、零优先级、极大权重和 15,000 次权重选取测试；
+- 长窗口验证得到 `1.00 : 1.90 : 2.83 : 3.77 : 4.63` 的份额比例；
+- 课程评分 `[Test Stride Scheduler] PASS`，总分 60/60。
 
 **关键改进点总结：**
 
@@ -655,10 +655,10 @@ SJF 复用 FIFO 的链表维护、队列归属检查和节拍处理，在 `sjf_p
 
 **最终结果：**
 
-- ✅ FIFO 与 SJF 通过宿主机接口和语义测试，策略宏冲突和 `TEST=hello` 启动检查通过；
-- ✅ 四种策略均能在 QEMU 中启动并打印对应类名，原版 `priority` 确认兼容性；
-- ✅ 完成 24 轮长短任务对照实验，得到首次响应时间和周转时间的对比数据；
-- ✅ 最终集成后课程评分 60/60，RR 与 Stride 测试均通过。
+- FIFO 与 SJF 通过宿主机接口和语义测试，策略宏冲突和 `TEST=hello` 启动检查通过；
+- 四种策略均能在 QEMU 中启动并打印对应类名，原版 `priority` 确认兼容性；
+- 完成 24 轮长短任务对照实验，得到首次响应时间和周转时间的对比数据；
+- 最终集成后课程评分 60/60，RR 与 Stride 测试均通过。
 
 #### 练习与分析
 
