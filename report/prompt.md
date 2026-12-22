@@ -1,38 +1,11 @@
-# Lab6 进程调度｜小组提示词
+# Lab6 进程调度提示词
 
-## 功能模块一 调度框架与前序迁移
+## 功能模块一 调度框架
 
 **负责人：** 2412790-杨茜茹
 
-以下四项按本次任务要求和公共基线 723574e 的实现整理，供复现。四段式文本为事后整理稿。
 
-### 1. 迁移全队基础功能
-
-[PROMPT]
-
-**任务**　以 Lab6 为底稿，参照 lab5 90973ce 恢复全队所需的 Lab2–5 实现，接通 priority 的启动和系统调用。
-
-**操作要求**　你必须在项目中修改实际文件。范围仅限 code/kern 下 init/entry.S、mm/{default_pmm.c,pmm.c,vmm.c,vmm.h,mmu.h,kmalloc.c,kmalloc.h}、process/{proc.c,switch.S}、trap/{trap.c,trapentry.S}、syscall/syscall.c 和 code/user/libs 下 syscall.c、syscall.h、ulib.c、ulib.h。保留课程标记，本人 Lab6 实现用学号 2412790 替换 YOUR CODE。
-
-**输出要求**　写入完整实现，列出修改点、实际验证命令、结果及仍需队友接入的依赖。
-
-[RELY]
-
-原有 proc.h 已增加调度字段，init.c 在 proc_init 前调用 sched_init。SYS_gettime 为 17，SYS_lab6_set_priority 为 255。RV64 用 a0 传调用号和返回值，a1 至 a5 传参。
-
-[GUARANTEE]
-
-恢复页分配、get_pte、page_insert、page_remove、copy_range、do_cow_pgfault 和 kmalloc_pages，接通 switch_to、Trap 保存恢复、proc_init、do_fork、do_execve、do_exit、do_wait、do_yield、do_kill、cpu_idle。保留 sys_gettime、sys_lab6_set_priority 及用户封装，默认加载 priority，兼容 TEST 指定程序。 只允许在指定范围内补充必要的内部辅助逻辑。保留现有公共接口、原始测试、评分脚本、Makefile 和队友策略文件。
-
-[SPECIFICATION]
-
-- **Pre-Condition**　使用原包 ABI、页表和 PCB 布局，前序版本及其依赖可查。
-- **Post-Condition**　内存自检、用户态调用、创建与回收路径可用。
-- **Case 1**　正常启动时能加载 priority，设置优先级并取得毫秒数。
-- **Case 2**　重复 fork 后保留共享页的 COW 标记，写入时处理写缺页，最后等待子进程退出并检查内存。
-- **Requirements**　保留失败回滚、引用计数、TLB 刷新及用户栈与内核栈切换。分别报告对象编译、正式链接、临时类验证结果。
-
-### 2. 初始化进程调度字段
+### 1. 初始化进程调度字段
 
 [PROMPT]
 
@@ -58,7 +31,7 @@ proc.h 提供六个调度字段，list_init 和 skew_heap_init 分别初始化�
 - **Case 2**　分配失败，禁止解引用空指针或修改队列。
 - **Requirements**　创建阶段不得入队。检查唤醒后的首次入队和重复挂接风险。
 
-### 3. 接入时钟节拍
+### 2. 接入时钟节拍
 
 [PROMPT]
 
@@ -84,7 +57,7 @@ clock_set_next_event 设置下次时钟，ticks 为全局计数。sched_class_pr
 - **Case 2**　普通进程由策略处理，idle 由封装设置请求，其他中断按原逻辑分派。
 - **Requirements**　避免在中断分支直接切换或写死时间片。验证 tick 回调和用户计时。
 
-### 4. 适配通用调度流程
+### 3. 适配通用调度流程
 
 [PROMPT]
 
@@ -114,7 +87,6 @@ clock_set_next_event 设置下次时钟，ticks 为全局计数。sched_class_pr
 
 **负责人：** 2413921-程子涵
 
-以下按公共基线 `605482f` 和实测实现整理，供复现。
 
 ### 1. 实现单核时间片轮转调度类
 
@@ -195,7 +167,6 @@ static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 
 **负责人：** 2413921-程子涵
 
-以下按同一公共基线与已验证的策略接入方式整理，供复现。
 
 ### 1. 实现按权重分配 CPU 的 Stride 调度类
 
@@ -302,3 +273,239 @@ static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 - **Requirements**　用原版 `make grade` 验证两类接口。把短窗口 `priority` 的累计工作量与固定竞争集合的长程选取次数分别记录，保留真实输出和复现命令。
 
 **实际修订记录**　评分脚本用 `print-qemu` 读取小写变量 `qemu`。补上变量后，GDB 仍因未识别 RISC-V 目标而在握手时出错，改用显式加载 RISC-V ELF 的 GDB 适配脚本复测。短窗口的累计工作量与固定集合的长程选取次数分别记录，并在临时副本延长用户程序测量窗口复核。[实际命令与输出](report.md#53-stride-运行验证)
+
+## Challenge 1 
+
+**负责人：** 2411824-于蕾
+
+### 任务一 · 实现 FIFO 并接入调度框架
+
+[PROMPT]
+
+**任务**　在 `code/kern/schedule/fifo_sched.c` 实现单核非抢占式 FIFO（FCFS），注册 `fifo_sched_class`。新就绪进程排到队尾，调度器从队首选择。运行中的进程可持续占用 CPU，直到主动让出、阻塞或退出。新任务就绪和时钟节拍均不会自动抢占普通运行进程。主动 `yield()` 后仍可运行的进程由框架重新排到队尾。
+
+**操作要求**　你必须在项目中修改实际文件。新建 `fifo_sched.c`，在 `code/kern/schedule/default_sched.h` 声明调度类，在 `code/kern/schedule/sched.c` 的 `sched_init()` 接入编译期选择。允许新增 `report/tests/fifo-sched.c` 进行宿主机测试。保留现有 Lab6 标记、RR 和 Stride 实现、通用调度流程、课程测试及评分脚本。
+
+**输出要求**　列出修改文件、五个回调的职责、三种策略的构建命令和宿主机测试结果。用 QEMU 启动打印核对实际绑定，记录本次实测和失败时的首条错误。
+
+[RELY]
+
+- `code/kern/schedule/sched.h` 定义 `struct sched_class`，成员为 `name`、`init`、`enqueue`、`dequeue`、`pick_next`、`proc_tick`。`struct run_queue` 包含 `run_list`、`proc_num`、`max_time_slice` 和 Stride 使用的 `lab6_run_pool`，其中 `MAX_TIME_SLICE` 为 5。
+- `code/kern/process/proc.h` 提供 `proc->rq`、`run_link`、`time_slice`、`need_resched` 和 `le2proc(le, member)`。现有 `alloc_proc()` 将 `rq` 置空并初始化 `run_link`。`code/libs/list.h` 提供 `list_init()`、`list_empty()`、`list_next()`、`list_add_before()`、`list_del_init()`。
+- `wakeup_proc()` 在本地中断保护下把新就绪的非当前进程交给调度类。现有 `schedule()` 清除当前调度请求，重新入队仍可运行的当前进程，调用 `pick_next()`，随后单独 `dequeue()` 并按需 `proc_run()`。框架负责排除 `idleproc`，空队列回退到 `idleproc`，idle 的时钟节拍由通用封装设置 `need_resched`。本工程以本地关中断保护单核运行队列，`run_queue` 没有锁字段。
+- 定时器更新 `ticks` 后调用 `sched_class_proc_tick(current)`。用户态陷入返回前检查 `need_resched`。`do_yield()` 设置该标志，等待和退出路径会显式进入 `schedule()`。
+- `sched_init()` 当前默认绑定 `stride_sched_class`，定义 `LAB6_SCHED_RR` 时选 `default_sched_class`。Makefile 自动收集 `code/kern/schedule/` 的 C 源文件，`DEFS` 会传入 C 编译参数。
+
+[GUARANTEE]
+
+```c
+static void fifo_init(struct run_queue *rq);
+static void fifo_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void fifo_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *fifo_pick_next(struct run_queue *rq);
+static void fifo_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+
+/* fifo_sched.c 定义此对象，default_sched.h 增加对应声明。 */
+extern struct sched_class fifo_sched_class; /* .name = "FIFO_scheduler" */
+
+/* sched.c 保留这一签名，只扩展其中的编译期策略选择。 */
+void sched_init(void);
+```
+
+允许在 FIFO 源文件添加必要的静态辅助函数。现有队列结构与 PCB 字段保持原样，FIFO 只使用就绪链表、队列归属和进程计数。禁止修改 `schedule()`、`wakeup_proc()`、PCB、Trap、系统调用、原有调度类和评分源码。测试源文件独立于内核构建。
+
+[SPECIFICATION]
+
+#### `fifo_init()`
+
+- **Pre-Condition**　传入尚未有成员的运行队列。
+- **Post-Condition**　`run_list` 是初始化好的空循环链表，`proc_num == 0`。
+- **Case 1**　零初始化的队列可直接使用，初始化后 `pick_next()` 返回 `NULL`。
+- **Case 2**　框架已经设置 `max_time_slice` 时保留其值。FIFO 的选择和节拍回调均不依赖此字段。
+- **Requirements**　使用运行队列自带的链表头，避免全局链表和额外动态分配。
+
+#### `fifo_enqueue()`
+
+- **Pre-Condition**　框架在队列临界区传入普通可运行进程，PCB 的链表节点已初始化。
+- **Post-Condition**　成功时将节点追加到队尾，将 `proc->rq` 设为当前队列，`proc_num` 增加一次。
+- **Case 1**　空队列插入 A 后 A 成为队首。依次插入 B、C 后，顺序为 A、B、C。
+- **Case 2**　进程已在当前队列时，重复调用不改变位置和计数。已有其他队列归属，或归属为空但节点仍挂接时，断言失败。
+- **Case 3**　进程主动让出 CPU，并经框架重新入队时，排在已有等待进程之后。
+- **Requirements**　使用 `list_add_before(&rq->run_list, &proc->run_link)`。入队只维护归属、链表及计数，不配置时间片或直接切换进程。
+
+#### `fifo_dequeue()`
+
+- **Pre-Condition**　进程属于此队列、节点已挂接且队列计数为正。
+- **Post-Condition**　节点摘除并重新初始化，`proc->rq == NULL`，计数减一，其余节点顺序保持。
+- **Case 1**　摘除队首 A 后 B 成为队首，A 可以再次入队。
+- **Case 2**　摘除最后一个节点后恢复空队列。对未入队节点重复摘除或传入错误队列时断言失败。
+- **Requirements**　使用 `list_del_init()`，防止计数下溢和残留挂接。
+
+#### `fifo_pick_next()`
+
+- **Pre-Condition**　队列已经初始化，链表与计数一致。
+- **Post-Condition**　返回候选进程指针，队列和 PCB 状态保持。
+- **Case 1**　非空时，用 `le2proc(list_next(&rq->run_list), run_link)` 返回队首。同一队列连续选择两次应返回同一个进程。
+- **Case 2**　队列为空时返回 `NULL`，由框架选择 idle。
+- **Requirements**　常数时间选择，不在此函数摘除节点或递增进程运行次数。
+
+#### `fifo_proc_tick()`
+
+- **Pre-Condition**　通用封装传入正在运行的普通进程。idle 已在封装中处理。
+- **Post-Condition**　`time_slice`、`need_resched` 及运行队列保持原值。
+- **Case 1**　即使有其他就绪进程并经过多个节拍，也不因 FIFO 的时钟回调发起抢占。
+- **Case 2**　已有 `need_resched == 1` 时保留请求，主动让出等路径继续生效。
+- **Requirements**　回调不减时间片、不打印、不操作队列、不直接调用 `schedule()`。
+
+#### 调度类注册与 `sched_init()`
+
+- **Pre-Condition**　三种调度类均可参与编译。
+- **Post-Condition**　启动时恰好绑定一个类并调用其 `init()`，通过现有 `sched class: ...` 打印实际类名。
+- **Case 1**　`DEFS=-DLAB6_SCHED_FIFO` 时打印 `FIFO_scheduler`。
+- **Case 2**　`DEFS=-DLAB6_SCHED_RR` 时打印 `RR_scheduler`。不传策略宏时打印 `stride_scheduler`。
+- **Case 3**　同时定义 FIFO 和 RR 时，给出明确的编译错误。
+- **Requirements**　保留 `sched_init()` 原有队列初始化、时间片初值和启动输出，只改绑定分支。切换编译宏后执行 `make -C code clean` 再构建。
+
+#### FIFO 验收
+
+- **Case 1**　宿主机测试通过 `fifo_sched_class` 调用五个接口。覆盖空队列、三进程顺序、重复入队、出队后重新入队及原有重调度请求保留。
+- **Case 2**　QEMU 下 FIFO 能运行原版 `priority` 并完成退出和回收。退出与回收成功只用于验证兼容性，轮转和首次响应差异由任务二验证。
+
+### 任务二 · 实现长短任务负载、计时与回归验证
+
+[PROMPT]
+
+**任务**　实现可在同一内核框架下切换 FIFO、RR 和 Stride 的实验负载。用同一组固定计算量的长短任务，比较每个进程的首次响应时间和周转时间。以 FIFO 对 RR 为主对照，Stride 可在同一负载下补测。用内核的首次就绪、首次选中并切换、转为僵尸三个时刻计时，避免父进程等待和回收顺序影响指标。
+
+**操作要求**　你必须在项目中修改实际文件。新建 `code/user/schedbench.c`、`code/libs/sched_bench_workload.h`、`code/kern/schedule/sched_bench.c` 和 `code/kern/schedule/sched_bench.h`。在 `code/kern/process/proc.c` 的 `user_main()`、`do_fork()`、`do_exit()`、`init_main()` 中加入受 `LAB6_SCHED_BENCH` 控制的启动分支及采样调用，在 `code/kern/schedule/sched.c` 的 `schedule()` 添加首次派发采样。允许新增 `report/tests/sched-bench.sh` 批量运行实验并处理串口输出。
+
+**输出要求**　给出构建与运行命令、实际策略名、负载顺序及任务迭代数、原始串口记录和每任务数据表，计算同口径的组平均值与最大值。比较长任务先到和短任务先到两组，用真实结果判断队首长任务的影响、RR 是否改善首次响应以及周转时间如何变化。用原版 `make grade` 校验集成，分别启动 RR、Stride 和 FIFO 验证。记录实际提交或测试时的基线提交与源码改动状态。
+
+[RELY]
+
+- `user_main(void *arg)` 位于 `code/kern/process/proc.c` 末部。现有 `#ifdef TEST` 分支使用 `KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE)`，默认使用 `KERNEL_EXECVE(priority)`。Makefile 自动收集 `code/user/` 顶层的 C 文件，将对应用户 ELF 作为二进制嵌入内核。新增基准可通过同一个 `KERNEL_EXECVE()` 宏载入。
+- `do_fork()` 成功时在关中断临界区内设置 PID、调用 `hash_proc()`、`set_links()`，随后调用 `wakeup_proc(proc)`。原评分注入还依赖 `sched.c` 中的 `#include <default_sched.h>` 和可识别的 `sched_init()` 函数定义。子进程的 `parent` 已在 `do_fork()` 设置。内核在进程仍就绪时仍可能执行重新入队，因此只从首次唤醒采集到达。
+- `schedule()` 已在本地中断保护下选取 `next` 并执行 `dequeue()`，随后在 `next != current` 时调用 `proc_run(next)`。`do_exit()` 在关中断后设置 `exit_code`、将 `state` 设为 `PROC_ZOMBIE`，然后唤醒等待中的父进程。现有 `init_main()` 等待所有用户进程及孤儿回收，并输出内存检查结果。
+- `code/kern/driver/clock.h` 声明 `extern volatile size_t ticks`。`code/kern/syscall/syscall.c` 的 `sys_gettime()` 按 `ticks * 10` 返回毫秒。基准用同一 tick 时钟，分辨率为一 tick，按现有口径换算为 10 ms。
+- `code/user/libs/ulib.h` 的接口为 `int fork(void)`、`int waitpid(int pid, int *store)`、`void __noreturn exit(int error_code)`、`int kill(int pid)`、`int getpid(void)` 和 `unsigned int gettime_msec(void)`。子进程从 `fork()` 得到 0，父进程得到正 PID，失败返回负值。用户态没有为本任务量身定制的调度系统调用。
+- `make -C code grade` 在临时副本调用 `code/tools/inject.py` 注入 RR 与 Stride 测试，然后运行原评分脚本。原评分注入还依赖 `sched.c` 中的 `#include <default_sched.h>` 和可识别的 `sched_init()` 函数定义。评分与 QEMU 日常启动为两类验收，注入的两条 PASS 不表明本次实际绑定了哪个策略。
+
+[GUARANTEE]
+
+```c
+/* 新增的基准内部接口。struct proc_struct 可在头文件中前置声明。 */
+void sched_bench_begin(int parent_pid);
+void sched_bench_on_ready(const struct proc_struct *proc);
+void sched_bench_on_dispatch(const struct proc_struct *proc);
+void sched_bench_on_exit(const struct proc_struct *proc);
+void sched_bench_report(void);
+
+/* 共享头文件中的静态内联函数，job 从 0 编号。 */
+static inline uint32_t sched_bench_work(size_t job);
+
+/* 新增的用户程序入口。 */
+int main(void);
+
+/* 以下为现有入口，只添加对应的基准分支或采样调用。 */
+static int user_main(void *arg);
+int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);
+int do_exit(int error_code);
+static int init_main(void *arg);
+void schedule(void);
+```
+
+- 共享负载头定义任务数及固定工作量，为用户态和可选的 SJF 共用。默认负载为长、短、短，定义 `LAB6_BENCH_SHORT_FIRST` 后为短、短、长。两组任务拥有相同的总迭代数。源码中的长短迭代数可先在同一环境试测一次，使长任务明显超过 RR 的五个节拍，然后固定参数完成全部策略测量。
+- 只允许在上述入口添加基准分支、采样引用及调用。保持 `do_fork()` 的错误回滚、`do_exit()` 的清理和唤醒、`schedule()` 的入队出队顺序及 `init_main()` 的内存守恒检查。保持现有 PCB、系统调用 ABI、RR、Stride、`priority.c`、评分脚本与评分条件。基准关闭时不进入采样逻辑。基准启用时仍保持 `TEST` 分支优先，使用其他 `TEST` 程序时不启动这套采样。
+
+[SPECIFICATION]
+
+#### 基准启动与用户负载
+
+- **Pre-Condition**　任务一通过基本验收，工具链可以构建原版内核。
+- **Post-Condition**　仅当启用 `LAB6_SCHED_BENCH` 且未走 `TEST` 分支时，`user_main()` 用当前 PID 初始化基准并调用 `KERNEL_EXECVE(schedbench)`。在其他配置中仍按原有入口加载用户程序。
+- **Case 1**　父进程依次创建三名子进程。每名子进程只运行预定次数的同一计算循环，使用无符号运算和可观察结果防止循环被优化消除。任务循环没有输出、主动 `yield()`、墙钟截止条件或周期性系统调用，计算完成后以 `exit(0)` 退出。
+- **Case 2**　父进程完成创建后逐一 `waitpid()`，检查返回值与退出状态。全部成功后打印每个任务的编号、PID、迭代数及一条成功标记。创建失败或异常退出时，清理已经创建且尚未回收的子进程，报告失败并退出，本轮数据作废。
+- **Requirements**　各策略在相同 QEMU 单核配置、工具链和编译选项下执行同一组任务。只在对应的对照组之间改变任务到达次序。父进程的一次 `fork()` 是一次实际释放，不能假设三名子进程同一时刻就绪。
+
+#### `sched_bench_begin()` 与 `sched_bench_on_ready()`
+
+- **Pre-Condition**　基准父进程在加载程序前注册自身。之后只处理本轮注册父进程的直接子进程，采样与现有就绪路径处在同一关中断临界区。
+- **Post-Condition**　每名成功创建的子进程只有一个记录，按成功创建顺序保存任务编号、PID 与 `ready_tick`。
+- **Case 1**　在 `do_fork()` 的成功路径上，PID 分配完后、紧邻 `wakeup_proc(proc)` 之前保存 `ticks`。同一临界区内完成就绪入队。记录在入队前可见，以供可选 SJF 查表。
+- **Case 2**　分配或地址空间复制失败的子进程、idle、init、负载父进程以及非本轮直接子进程均不写入任务记录。再次唤醒或重新入队保持原到达时刻。
+- **Requirements**　使用与任务数对应的静态记录数组，保存值而非 PCB 指针。用独立状态位表示已记录，允许 `ready_tick == 0`。记录超出容量或缺失时报告本轮无效，不覆盖已有数据。
+
+#### `sched_bench_on_dispatch()` 与 `sched_bench_on_exit()`
+
+- **Pre-Condition**　目标子进程已有就绪记录。两个调用点都处在原有本地关中断临界区。
+- **Post-Condition**　每个受测进程最多写入一次 `first_run_tick`、一次 `exit_tick` 和真实退出状态。
+- **Case 1**　`schedule()` 已选中并摘除受测进程，且 `next != current` 时，在 `proc_run(next)` 之前采集首次派发。RR 后续多次切换不覆盖首次记录。
+- **Case 2**　在 `do_exit()` 写完 `exit_code` 并将进程置为 `PROC_ZOMBIE` 后保存退出时刻，随后原有唤醒、托管和调度路径继续执行。
+- **Case 3**　忽略未登记的 PID。同一 tick 内到达和获选可得到 0 tick 的首次响应时间，这是时钟分辨率内的有效结果。
+- **Requirements**　热路径只做有界查表和赋值，禁止抽样打印、内存分配、阻塞、改变队列或调度请求。首次派发口径包含切换及返回用户态之前的边界，须在结果里注明。
+
+#### `sched_bench_report()`、聚合与回归
+
+- **Pre-Condition**　启用基准的 `init_main()` 已回收所有用户进程。每轮运行使用一次全新启动。
+- **Post-Condition**　集中输出编号、PID、三个原始 tick 和退出状态。按 PID 与父进程输出核对任务编号和迭代数。首次响应为 `first_run_tick - ready_tick`，周转为 `exit_tick - ready_tick`。保留 tick 原值并按 `× 10` 标注毫秒。
+- **Case 1**　FIFO 和 RR 各运行两组顺序。每组至少重复三次，保留每次明细和组均值、最大值。用实际时间戳确认短任务到达时长任务是否仍在运行，并据此解释非抢占等待或 RR 抢占。存在到达重叠差异时单独说明，禁止把结果写成同批同时到达。
+- **Case 2**　检查任务数、PID 映射、退出状态及 `ready_tick <= first_run_tick <= exit_tick`。失败、缺字段或未完成的轮次保留诊断输出，不计入统计。不同策略的 PID 可不同，按组内任务编号和工作量比较。
+- **Case 3**　以默认、`LAB6_SCHED_RR`、`LAB6_SCHED_FIFO` 分别干净构建并运行原版 `priority`。核对实际策略名、用户进程退出及 `init check memory pass.`。评分使用关闭基准、无策略覆盖的配置，核对 `[Test RR Scheduler] PASS`、`[Test Stride Scheduler] PASS`、原版 `priority` 及实际分数。
+- **Requirements**　基准命令通过 `DEFS` 一次传入全部宏，例如 `DEFS="-DLAB6_SCHED_BENCH -DLAB6_SCHED_FIFO"`，切换组合先清理旧产物。评分时根据实际工具链处理 `fence.i` 的 ISA 选项及 QEMU/GDB 兼容问题，沿用仓库已有的 `report/tests/cheng-grade-gdb.sh` 或等价环境参数。保留未经改写的串口输出。QEMU 进入监视器后可结束进程。以基准明细、用户进程退出和内存回收标记判断运行是否完成。
+
+### 任务三 · 追加非抢占式 SJF
+
+[PROMPT]
+
+**任务**　任务一和任务二通过验收后，在 `code/kern/schedule/sjf_sched.c` 实现独立的非抢占式 SJF，注册 `sjf_sched_class`。在每次调度时，从当前已就绪的候选中选预计 CPU 工作量最短者。预计量相同时按当次入队先后选择。更短任务到达时等待当前进程主动让出、阻塞或退出。用基准事先确定的迭代数作为估计值，并在结果中说明该值来自实验任务配置。
+
+**操作要求**　你必须在项目中修改实际文件。新增 `sjf_sched.c`，在 `code/kern/schedule/default_sched.h`、`sched.c` 的选择分支和 `sched_bench.c/.h` 中分别补齐声明、绑定和估计值查询。估计值必须在首轮入队前可查询。允许扩展任务二的运行脚本，以及新增 `report/tests/sjf-sched.c`。
+
+**输出要求**　给出估计来源、复杂度、退化策略和 QEMU 证据，把 SJF 加入同一对照表。用任务实际到达和派发的记录说明条件，在长任务已经开始运行的场景验证非抢占语义。
+
+[RELY]
+
+- 复用 `sched_class`、`run_list`、`run_link` 和任务一规定的队列归属约定。`schedule()` 先选取再出队，SJF 回调只返回候选。
+- 任务二的就绪采样在 `do_fork()` 唤醒前登记 PID 和任务编号。`sched_bench_work(job)` 在用户侧定义实际循环工作量，内核侧读取同一项作先验估计。原版用户程序和基准父进程没有这类估计值。
+
+[GUARANTEE]
+
+```c
+static void sjf_init(struct run_queue *rq);
+static void sjf_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void sjf_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *sjf_pick_next(struct run_queue *rq);
+static void sjf_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+
+extern struct sched_class sjf_sched_class; /* .name = "SJF_scheduler" */
+uint32_t sched_bench_estimate(const struct proc_struct *proc);
+```
+
+允许实现 SJF 的静态队列辅助逻辑，并在基准查不到任务时返回 0 表示未知。保持已有调度策略、PCB、系统调用、评分源码及框架的通用调度流程。禁止用任务实际退出耗时或推测未来任务做调度决策。
+
+[SPECIFICATION]
+
+#### `sched_bench_estimate()`
+
+- **Pre-Condition**　基准记录已在目标进程首次唤醒前建立，或当前在普通启动模式中运行。
+- **Post-Condition**　已登记任务得到固定的正迭代数。无记录或未启用基准时返回 0。
+- **Case 1**　长、短任务用同一份负载配置读取估计值，后续重入队也保持同一估计口径。
+- **Case 2**　普通进程未知估计。SJF 将未知值按当前负载配置的最长工作量处理，全部未知时按入队顺序选择。
+- **Requirements**　查询不采集新时间、不修改记录，基准关闭时普通 SJF 启动仍可编译和运行。
+
+#### `sjf_init()`、`sjf_enqueue()`、`sjf_dequeue()`
+
+- **Pre-Condition**　运行队列与 PCB 满足任务一的初始化和临界区约定。
+- **Post-Condition**　保持空队列初始化、队尾插入、节点复位、队列归属和计数的同一约定。
+- **Case 1**　依次入队估计 30、10、10 的 A、B、C，链表仍按 A、B、C 存放。删除 B 后只移除 B，A 与 C 的先后不变。
+- **Case 2**　重复入队、跨队列归属、错误摘除按 FIFO 约定处理。
+- **Requirements**　入队与摘除只维护队列状态，选择逻辑集中在 `sjf_pick_next()`。
+
+#### `sjf_pick_next()`、`sjf_proc_tick()` 与注册
+
+- **Pre-Condition**　候选队列已经初始化，只含此刻可运行的进程。
+- **Post-Condition**　扫描一次队列，返回最小有效估计的首个候选。队列成员和顺序保持。
+- **Case 1**　A、B、C 的有效估计为 30、10、10 时先选 B。B 出队后选 C。空队列返回 `NULL`。
+- **Case 2**　当前长任务运行时，更短任务入队及后续时钟节拍不会抢占。显式让出、等待或退出后，按重新调度时的候选集选择。
+- **Case 3**　`DEFS=-DLAB6_SCHED_SJF` 单独使用时打印 `SJF_scheduler`。若与 FIFO 或 RR 策略宏同时定义，则编译报错。已有策略构建入口继续有效。
+- **Requirements**　选择为 O(n)，并列时只在找到严格更短的候选时更新结果。节拍回调保留现有重调度请求。用白盒测试覆盖估计并列、未知值和空队列，用任务二的长短负载对照实际次序和指标。

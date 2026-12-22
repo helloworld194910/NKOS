@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <assert.h>
 #include <default_sched.h>
+#ifdef LAB6_SCHED_BENCH
+#include <sched_bench.h>
+#endif
 
 // the list of timer
 static list_entry_t timer_list;
@@ -52,7 +55,14 @@ void sched_init(void)
 {
     list_init(&timer_list);
 
-#ifdef LAB6_SCHED_RR
+#if (defined(LAB6_SCHED_RR) + defined(LAB6_SCHED_FIFO) + defined(LAB6_SCHED_SJF)) > 1
+#error Select at most one Lab6 scheduling policy
+#endif
+#if defined(LAB6_SCHED_FIFO)
+    sched_class = &fifo_sched_class;
+#elif defined(LAB6_SCHED_SJF)
+    sched_class = &sjf_sched_class;
+#elif defined(LAB6_SCHED_RR)
     sched_class = &default_sched_class;
 #else
     sched_class = &stride_sched_class;
@@ -105,6 +115,9 @@ void schedule(void)
     }
     next->runs++;
     if (next != current) {
+#ifdef LAB6_SCHED_BENCH
+        sched_bench_on_dispatch(next);
+#endif
         proc_run(next);
     }
     local_intr_restore(intr_flag);

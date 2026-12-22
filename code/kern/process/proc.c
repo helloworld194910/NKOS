@@ -5,6 +5,9 @@
 #include <pmm.h>
 #include <error.h>
 #include <sched.h>
+#ifdef LAB6_SCHED_BENCH
+#include <sched_bench.h>
+#endif
 #include <elf.h>
 #include <vmm.h>
 #include <trap.h>
@@ -457,6 +460,9 @@ init_main(void *arg)
               "heap pages %lu -> %lu", free_before, free_after,
               heap_before, heap_after, heap_pages_before, heap_pages_after);
     }
+#ifdef LAB6_SCHED_BENCH
+    sched_bench_report();
+#endif
     cprintf("init check memory pass.\n");
     kmonitor(NULL);
     while (1) {
@@ -611,6 +617,9 @@ int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
             proc->pid = get_pid();
             hash_proc(proc);
             set_links(proc);
+#ifdef LAB6_SCHED_BENCH
+            sched_bench_on_ready(proc);
+#endif
             wakeup_proc(proc);
             ret = proc->pid;
         }
@@ -663,6 +672,9 @@ do_exit(int error_code)
     local_intr_save(intr_flag);
     current->exit_code = error_code;
     current->state = PROC_ZOMBIE;
+#ifdef LAB6_SCHED_BENCH
+    sched_bench_on_exit(current);
+#endif
 
     struct proc_struct *parent = current->parent;
     if (parent != NULL && parent->state == PROC_SLEEPING && parent->wait_state == WT_CHILD)
@@ -1166,6 +1178,9 @@ user_main(void *arg)
     (void)arg;
 #ifdef TEST
     int ret = KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
+#elif defined(LAB6_SCHED_BENCH)
+    sched_bench_begin(current->pid);
+    int ret = KERNEL_EXECVE(schedbench);
 #else
     int ret = KERNEL_EXECVE(priority);
 #endif
