@@ -44,7 +44,7 @@
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 |------|------------|---------|------|
-| 2412790-杨茜茹 | Codex | GPT-6 | WSL、Make、QEMU virt |
+| 2412790-杨茜茹 | Codex | GPT-6.3 Astra（轻度） | WSL、Make、QEMU virt |
 | 2413921-程子涵 | Codex | GPT-6 | WSL Ubuntu、RISC-V GCC 14.2.0、QEMU 4.1.1、GDB 17.1 |
 | 2411824-于蕾 | Codex | GPT-6 | WSL Ubuntu、RISC-V GCC 15.1.0、QEMU 4.1.1、RISC-V GDB 16.3.90 |
 
@@ -684,7 +684,7 @@ Challenge 2（Linux CFS，自愿选做且不计成绩）本组未实现，重心
 | Challenge 1 对照 | 4 策略 × 2 创建顺序 × 3 轮 QEMU 基准 | 24 轮原始记录与首次响应/周转统计完成 |
 | 课程评分 | 关闭基准与策略宏后的 `make grade` | 60/60，RR 与 Stride 测试均 PASS |
 
-### 5.1 调度框架独立验证
+### 5.1 调度框架独立验证与集成复验
 
 **负责人：** 2412790-杨茜茹
 
@@ -694,7 +694,19 @@ Challenge 2（Linux CFS，自愿选做且不计成绩）本组未实现，重心
 
 图　[独立验证日志摘要](logs/yang-lab6-framework.txt)。时钟回调打印 `A: tick reached scheduler`。父进程收到了 PID 3～7 的五份计算结果，累计工作量依次为 408000、408000、412000、408000、400000。父进程打印的时间均为 2020 ms。随后观察到 `all user-mode processes have quit` 和 `init check memory pass`。测试类没有按优先级分配时间，`1 1 1 1 1` 只描述本次负载结果。
 
-正式策略的启动、运行与回收记录见 5.2 和 5.3。
+#### 接入正式调度类后的复验
+
+我从同一份整合代码分别构建了两个内核。RR 构建时传入 `DEFS=-DLAB6_SCHED_RR`，Stride 使用默认配置。两次都在 QEMU 中运行 `priority`，先根据启动日志确认实际调度类，再核对 PID 3～7 的累计工作量、父进程等待结果和内存回收情况。
+
+![RR 调度框架复验](images/yang-lab6-final-rr.png)
+
+图　RR 下五个子进程的累计工作量介于 544000 和 576000 之间，程序输出 `1 1 1 1 1`。在这次持续计算的负载下，五个进程完成的工作量接近。
+
+![Stride 调度框架复验](images/yang-lab6-final-stride.png)
+
+图　Stride 下，按优先级从 1 到 5 排列，累计工作量依次为 276000、436000、568000、688000 和 836000，程序输出 `1 2 2 2 3`。工作量随优先级上升。这里的整数结果由程序根据累计工作量换算，短时间运行的结果会有波动。
+
+两次运行均通过内存和页表自检，父进程收齐五个子进程的结果，最终均打印 `all user-mode processes have quit.` 和 `init check memory pass.`。两种策略都能通过公共框架完成进程运行、退出和回收。策略专项验证见 5.2 和 5.3。
 
 ### 5.2 RR 运行验证
 
