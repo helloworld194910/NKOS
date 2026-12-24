@@ -13,10 +13,20 @@
 #include <syscall.h>
 #include <error.h>
 #include <sched.h>
-#include <proc.h>
 #include <sync.h>
 #include <sbi.h>
+#include <proc.h>
 
+#define TICK_NUM 2
+
+static void print_ticks()
+{
+    cprintf("%d ticks\n", TICK_NUM);
+#ifdef DEBUG_GRADE
+    cprintf("End of Test.\n");
+    panic("EOT: kernel seems ok.");
+#endif
+}
 
 /* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
 void idt_init(void)
@@ -40,7 +50,6 @@ bool trap_in_kernel(struct trapframe *tf)
 void print_trapframe(struct trapframe *tf)
 {
     cprintf("trapframe at %p\n", tf);
-    // cprintf("trapframe at 0x%x\n", tf);
     print_regs(&tf->gpr);
     cprintf("  status   0x%08x\n", tf->status);
     cprintf("  epc      0x%08x\n", tf->epc);
@@ -86,8 +95,10 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab3 请补充你在lab3中的代码
+// lab3:填写你在lab3中实现的代码
+void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
+// LAB5:填写你在lab5中实现的代码
 void interrupt_handler(struct trapframe *tf) {
     const uintptr_t bit = (uintptr_t)1 << (sizeof(tf->cause) * 8 - 1);
     switch (tf->cause & ~bit) {
@@ -99,7 +110,7 @@ void interrupt_handler(struct trapframe *tf) {
         clock_set_next_event();
         ++ticks;
         if (current != NULL) {
-            sched_class_proc_tick(current);
+            run_timer_list();
         }
         break;
     default:
@@ -186,7 +197,6 @@ void exception_handler(struct trapframe *tf) {
         break;
     }
 }
-
 
 static inline void trap_dispatch(struct trapframe *tf)
 {

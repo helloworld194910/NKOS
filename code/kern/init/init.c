@@ -30,7 +30,6 @@ int kern_init(void)
     // grade_backtrace();
 
     dtb_init(); // init dtb
-
     pmm_init(); // init physical memory management
 
     pic_init(); // init interrupt controller
@@ -45,3 +44,4 @@ int kern_init(void)
 
     cpu_idle(); // run idle process
 }
+

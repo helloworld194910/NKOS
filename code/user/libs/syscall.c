@@ -69,3 +69,8 @@ int sys_gettime(void) {
 void sys_lab6_set_priority(uint64_t priority) {
     syscall(SYS_lab6_set_priority, priority, 0, 0, 0, 0);
 }
+
+int
+sys_sleep(uint64_t time) {
+    return syscall(SYS_sleep, (uintptr_t)time, 0, 0, 0, 0);
+}

@@ -6,6 +6,7 @@
 #include <pmm.h>
 #include <error.h>
 #include <vmm.h>
+#include <clock.h>
 
 //lab5 function1 2412790: system-call handlers and register dispatch.
 static int sys_exit(uint64_t arg[]) {
@@ -75,7 +76,6 @@ static int sys_pgdir(uint64_t arg[]) {
     return 0;
 }
 
-#include <clock.h>
 static int sys_gettime(uint64_t arg[]){
     return (int)ticks*10;
 }
@@ -84,6 +84,10 @@ static int sys_lab6_set_priority(uint64_t arg[]){
     lab6_set_priority(priority);
     return 0;
 }
+static int sys_sleep(uint64_t arg[]) {
+    return do_sleep((unsigned int)arg[0]);
+}
+
 static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_exit]              sys_exit,
     [SYS_fork]              sys_fork,
@@ -94,6 +98,7 @@ static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_getpid]            sys_getpid,
     [SYS_putc]              sys_putc,
     [SYS_pgdir]             sys_pgdir,
+    [SYS_sleep]             sys_sleep,
     [SYS_gettime]           sys_gettime,
     [SYS_lab6_set_priority]  sys_lab6_set_priority,
 };

@@ -27,13 +27,13 @@ void __noreturn exit(int error_code);
 int fork(void);
 int wait(void);
 int waitpid(int pid, int *store);
-int exec(const char *name, size_t len, const unsigned char *binary, size_t size);
-
 void yield(void);
 int kill(int pid);
 int getpid(void);
 void print_pgdir(void);
 unsigned int gettime_msec(void);
-void lab6_setpriority(uint32_t priority);
+void lab6_set_priority(uint32_t priority);
+int sleep(unsigned int time);
 
 #endif /* !__USER_LIBS_ULIB_H__ */
+

@@ -66,10 +66,11 @@ _save_context:
     .endm
 
     .macro RESTORE_ALL
+    #lab5: 回填用户态和内核态现场恢复
     LOCAL _restore_supervisor
     LOCAL _restore_csrs
 
-    #lab3：填写你在lab3中实现的代码，并进行修改补�
+    #lab3：填写你在lab3中实现的代码，并进行修改补充
 
     # 2411824: U 态保存下次陷入的内核栈锚点，S 态使用当前内核栈。
     # 2412790: restore return CSRs before restoring temporary GPRs.

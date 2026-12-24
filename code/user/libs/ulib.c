@@ -25,11 +25,6 @@ waitpid(int pid, int *store) {
     return sys_wait(pid, store);
 }
 
-int
-exec(const char *name, size_t len, const unsigned char *binary, size_t size) {
-    return sys_exec(name, len, binary, size);
-}
-
 void
 yield(void) {
     sys_yield();
@@ -57,7 +52,12 @@ gettime_msec(void) {
 }
 
 void
-lab6_setpriority(uint32_t priority)
+lab6_set_priority(uint32_t priority)
 {
     sys_lab6_set_priority(priority);
+}
+
+int
+sleep(unsigned int time) {
+    return sys_sleep(time);
 }

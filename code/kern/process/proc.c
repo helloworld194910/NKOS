@@ -5,9 +5,6 @@
 #include <pmm.h>
 #include <error.h>
 #include <sched.h>
-#ifdef LAB6_SCHED_BENCH
-#include <sched_bench.h>
-#endif
 #include <elf.h>
 #include <vmm.h>
 #include <trap.h>
@@ -15,7 +12,8 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <unistd.h>
-#include <kmonitor.h>
+#include <sbi.h>
+#include <check_sync_extra.h>
 
 /* ------------- process/thread mechanism design&implementation -------------
 (an simplified Linux process/thread mechanism )
@@ -115,6 +113,7 @@ alloc_proc(void)
         proc->exit_code = 0;
         proc->wait_state = 0;
         proc->cptr = proc->yptr = proc->optr = NULL;
+        proc->sync_waiting_for = NULL;
         //lab6 function1-1 2412790 update alloc_proc
         proc->rq = NULL;
         list_init(&proc->run_link);
@@ -422,6 +421,7 @@ static void copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapfram
 
 //lab5 function2 2411824: user_main 在文件尾 exec 宏定义之后实现。
 static int user_main(void *arg);
+void check_sync(void);
 
 static int
 init_main(void *arg)
@@ -431,6 +431,10 @@ init_main(void *arg)
     size_t free_before = nr_free_pages();
     size_t heap_before = kallocated();
     size_t heap_pages_before = kmalloc_pages();
+    check_sync_probe();
+    check_rcu();
+    check_sync();
+    cprintf("[lab7] synchronization checks complete\n");
     int pid = kernel_thread(user_main, NULL, 0);
     if (pid <= 0) {
         panic("create user_main failed: %d", pid);
@@ -460,11 +464,8 @@ init_main(void *arg)
               "heap pages %lu -> %lu", free_before, free_after,
               heap_before, heap_after, heap_pages_before, heap_pages_after);
     }
-#ifdef LAB6_SCHED_BENCH
-    sched_bench_report();
-#endif
     cprintf("init check memory pass.\n");
-    kmonitor(NULL);
+    sbi_shutdown();
     while (1) {
         schedule();
     }
@@ -617,9 +618,6 @@ int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
             proc->pid = get_pid();
             hash_proc(proc);
             set_links(proc);
-#ifdef LAB6_SCHED_BENCH
-            sched_bench_on_ready(proc);
-#endif
             wakeup_proc(proc);
             ret = proc->pid;
         }
@@ -672,9 +670,6 @@ do_exit(int error_code)
     local_intr_save(intr_flag);
     current->exit_code = error_code;
     current->state = PROC_ZOMBIE;
-#ifdef LAB6_SCHED_BENCH
-    sched_bench_on_exit(current);
-#endif
 
     struct proc_struct *parent = current->parent;
     if (parent != NULL && parent->state == PROC_SLEEPING && parent->wait_state == WT_CHILD)
@@ -1178,11 +1173,8 @@ user_main(void *arg)
     (void)arg;
 #ifdef TEST
     int ret = KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
-#elif defined(LAB6_SCHED_BENCH)
-    sched_bench_begin(current->pid);
-    int ret = KERNEL_EXECVE(schedbench);
 #else
-    int ret = KERNEL_EXECVE(priority);
+    int ret = KERNEL_EXECVE(sleep);
 #endif
     if (ret == 0) {
         panic("user_main resumed after successful exec");
@@ -1200,4 +1192,26 @@ void lab6_set_priority(uint32_t priority)
         current->lab6_priority = 1;
     else
         current->lab6_priority = priority;
+}
+
+// do_sleep - set current process state to sleep and add timer with "time"
+//          - then call scheduler. if process run again, delete timer first.
+int do_sleep(unsigned int time)
+{
+    if (time == 0)
+    {
+        return 0;
+    }
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    timer_t __timer, *timer = timer_init(&__timer, current, time);
+    current->state = PROC_SLEEPING;
+    current->wait_state = WT_TIMER;
+    add_timer(timer);
+    local_intr_restore(intr_flag);
+
+    schedule();
+
+    del_timer(timer);
+    return 0;
 }

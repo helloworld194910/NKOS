@@ -1,4 +1,4 @@
-PROJ	:= lab6
+PROJ	:= lab7
 EMPTY	:=
 SPACE	:= $(EMPTY) $(EMPTY)
 SLASH	:= /
@@ -36,7 +36,13 @@ CC		:= $(GCCPREFIX)gcc
 CFLAGS  := -mcmodel=medany -O2 -std=gnu99 -Wno-unused
 CFLAGS	+= -fno-builtin -Wall -nostdinc $(DEFS)
 CFLAGS	+= -fno-stack-protector -ffunction-sections -fdata-sections
-CFLAGS	+= -g
+# Older binutils include CSR and FENCE.I in rv64gc. Probe the assembler as well as GCC.
+ifndef RISCV_ARCH
+RISCV_ARCH := $(shell printf '%s\n' 'csrr a0, sstatus' 'fence.i' | \
+	$(CC) -march=rv64gc_zicsr_zifencei -x assembler -c -o /dev/null - >/dev/null 2>&1 \
+	&& printf '%s' rv64gc_zicsr_zifencei || printf '%s' rv64gc)
+endif
+CFLAGS	+= -g -march=$(RISCV_ARCH)
 CTYPE	:= c S
 
 LD      := $(GCCPREFIX)ld
@@ -261,7 +267,7 @@ TOUCH_FILES		:= kern/process/proc.c
 
 MAKEOPTS		:= --quiet --no-print-directory
 
-GRADE_TMP	:= /tmp/lab6_grade
+GRADE_TMP		:= /tmp/lab7_grade
 
 grade:
 	$(V)$(MAKE) $(MAKEOPTS) clean
