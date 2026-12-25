@@ -1,0 +1,35 @@
+#include <swapfs.h>
+#include <mmu.h>
+#include <fs.h>
+#include <ide.h>
+#include <pmm.h>
+#include <assert.h>
+size_t max_swap_offset;
+
+static size_t
+swap_offset(swap_entry_t entry)
+{
+    // A swap entry stores its disk-page index above the low eight flag bits.
+    size_t offset = entry >> 8;
+    assert(offset > 0 && offset < max_swap_offset);
+    return offset;
+}
+void swapfs_init(void)
+{
+    static_assert((PGSIZE % SECTSIZE) == 0);
+    if (!ide_device_valid(SWAP_DEV_NO))
+    {
+        panic("swap fs isn't available.\n");
+    }
+    max_swap_offset = ide_device_size(SWAP_DEV_NO) / (PGSIZE / SECTSIZE);
+}
+
+int swapfs_read(swap_entry_t entry, struct Page *page)
+{
+    return ide_read_secs(SWAP_DEV_NO, swap_offset(entry) * PAGE_NSECT, page2kva(page), PAGE_NSECT);
+}
+
+int swapfs_write(swap_entry_t entry, struct Page *page)
+{
+    return ide_write_secs(SWAP_DEV_NO, swap_offset(entry) * PAGE_NSECT, page2kva(page), PAGE_NSECT);
+}
