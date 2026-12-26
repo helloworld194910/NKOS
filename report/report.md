@@ -22,9 +22,9 @@
 
 | 成员 | 撰写的报告内容 |
 |------|----------------|
-| 2412790-杨茜茹 | 第三章整体逻辑分析、功能模块一及调度框架六问、5.1 调度框架验证、总结中个人体会 |
-| 2413921-程子涵 | 功能模块二、功能模块三及其完整提示词说明、5.2/5.3 运行验证与课程评分、总结中个人体会 |
-| 2411824-于蕾 | Challenge 1 实验设计与结果分析、5.4/5.5 对照实验与集成验证、实验知识点总结、全文整合与提交 |
+| 2412790-杨茜茹 | 第三章整体逻辑分析、功能模块一及调度框架六问、5.2 调度框架验证、总结中个人体会 |
+| 2413921-程子涵 | 功能模块二、功能模块三及其完整提示词说明、5.3/5.4 运行验证与课程评分、总结中个人体会 |
+| 2411824-于蕾 | Challenge 1 实验设计与结果分析、5.5/5.6 对照实验与集成验证、实验知识点总结、全文整合与提交 |
 
 ---
 
@@ -143,7 +143,7 @@ void schedule(void);                                // kern/schedule/sched.c
 **最终结果：**
 
 - 前几章的源文件编译通过，`make -B -k -j1 -C code` 能完成框架构建；
-- 临时调度类在 QEMU 中完成独立验证：内存自检、时钟回调、`priority` 五个子进程运行、退出和内存回收全部通过（见 [5.1](#51-调度框架独立验证)）；
+- 临时调度类在 QEMU 中完成独立验证：内存自检、时钟回调、`priority` 五个子进程运行、退出和内存回收全部通过（见 [5.2](#52-调度框架独立验证与集成复验)）；
 - 我补的 `alloc_proc()`、`interrupt_handler()`、`schedule()` 在接入 RR/Stride 后通过了课程 `make grade`，得分 60/60。
 
 **关键改进点总结：**
@@ -224,42 +224,7 @@ struct run_queue {
 
 `need_resched` 是“已有待处理的调度请求”的标志。时钟中断到来时，若当前进程是 `idleproc`，`sched_class_proc_tick()` 直接将其 `need_resched` 置 1；普通进程由当前调度类的 `proc_tick()` 递减 `time_slice`，耗尽时置 1。用户态陷入返回前，trap 路径在检查 `PF_EXITING` 之后检查 `need_resched`，为真时显式调用 `schedule()`；内核态中断返回不检查该标志，因为本实验的内核线程不可抢占；`cpu_idle()` 则在循环中检查该标志。此外，进程主动调用 `do_yield()` 也会设置 `need_resched`，等待、退出和睡眠路径则会直接进入 `schedule()`。因此 `need_resched` 把“触发调度请求的时机”和“真正执行调度切换的时机”解耦，避免在中断上下文中直接切换进程。
 
-```mermaid
-flowchart TD
-    A["时钟中断 IRQ_S_TIMER"] --> B["clock_set_next_event()<br/>++ticks"]
-    B --> C{"current != NULL?"}
-    C -->|否| Z["返回原执行流"]
-    C -->|是| D["sched_class_proc_tick(current)"]
-    D --> E{"current == idleproc?"}
-    E -->|是| F["current->need_resched = 1"]
-    E -->|否| G["sched_class->proc_tick(rq, current)"]
-    G --> H{"time_slice 减为 0?"}
-    H -->|否| Z
-    H -->|是| F
-    F --> I{"trap 是否从用户态陷入?"}
-    I -->|否| J["返回内核；idle 在 cpu_idle 中检查 need_resched"]
-    I -->|是| K{"PF_EXITING 置位?"}
-    K -->|是| L["do_exit() 后进入 schedule"]
-    K -->|否| M{"need_resched?"}
-    M -->|否| Z
-    M -->|是| N["schedule()"]
-    J -->|idle 有请求| N
-    L --> N
-    N --> O["保存并关闭本地中断<br/>need_resched = 0"]
-    O --> P{"current 仍为 PROC_RUNNABLE?"}
-    P -->|是| Q["sched_class_enqueue(current)"]
-    P -->|否| R["sched_class_pick_next()"]
-    Q --> R
-    R --> S{"next != NULL?"}
-    S -->|是| T["sched_class_dequeue(next)"]
-    S -->|否| U["next = idleproc"]
-    T --> V["next->runs++"]
-    U --> V
-    V --> W{"next != current?"}
-    W -->|是| X["proc_run(next) 切换上下文"]
-    W -->|否| Y["恢复本地中断状态"]
-    X -->|原执行流恢复后| Y
-```
+![进程调度流程图，从时钟中断和 proc_tick 到 schedule 选取进程及上下文切换](images/lab6-schedule.png)
 
 **6. 分析添加新的调度算法（如 Stride）时需要修改哪些代码，并说明当前的框架设计为什么便于切换调度算法。**
 
@@ -384,7 +349,7 @@ Lab5 的 `schedule()` 从当前进程所在位置开始沿全局 `proc_list` 查
 Total Score: 60/60
 ```
 
-完整评分记录见 [5.3](#53-stride-运行验证) 与[独立复测评分输出](logs/cheng-lab6-grade.txt)。
+完整评分记录见 [5.4](#54-stride-运行验证) 与[独立复测评分输出](logs/cheng-lab6-grade.txt)。
 
 在 QEMU 中，启动日志打印 `sched class: RR_scheduler`。运行原版 `priority` 时，五个设置了 1～5 不同优先级的子进程在 RR 下获得的累计工作量集中在 82.4 万至 84.4 万次之间（截图数据为 836000、828000、824000、844000、828000），输出 `sched result: 1 1 1 1 1`，说明 RR 不按优先级分配份额，而是让可运行的同类进程大致均等运行。GDB 跟踪记录显示前三轮每次都是在 5 tick 时切换：tick 0 选 PID 3，tick 5 选 PID 4，tick 10 选 PID 5，tick 15 选 PID 6，tick 20 选 PID 7，之后每 5 tick 循环一轮（见[切换记录](logs/cheng-lab6-rr-trace.txt)）。
 
@@ -498,7 +463,7 @@ void sched_init(void);   // 切换默认绑定策略
 
 **问题解决策略：**
 
-- 按 5.3 的命令补齐 `qemu=qemu-system-riscv64`、`-march` 中的 `zifencei` 以及显式加载 RISC-V ELF 的 GDB 适配脚本，重新执行课程评分，确认串口中出现两条 `PASS` 并记录 `60/60`。
+- 按 5.4 的命令补齐 `qemu=qemu-system-riscv64`、`-march` 中的 `zifencei` 以及显式加载 RISC-V ELF 的 GDB 适配脚本，重新执行课程评分，确认串口中出现两条 `PASS` 并记录 `60/60`。
 - 我在临时副本里把 `priority` 的测量时长从 2,000 ms 延长到 12,000 ms，PID 3～7 的累计 `acc` 变为 `1,824,000`、`3,468,000`、`5,168,000`、`6,868,000`、`8,436,000`，比例为 `1.00 : 1.90 : 2.83 : 3.77 : 4.63`，输出 `sched result: 1 2 3 4 5`，说明短窗口偏差主要来自初始权重设置时机和测量长度，长期份额趋于权重比例。临时副本只调整测量时长，正式提交仍使用课程原版 `priority.c`。
 
 **最终结果：**
@@ -674,17 +639,24 @@ Challenge 2（Linux CFS，自愿选做且不计成绩）本组未实现，重心
 
 ## 五、测试与验证
 
-这一章把三类结果放在一起：宿主机测试用来检查调度类回调的状态维护，QEMU 串口和 GDB 用来确认真实内核里的策略绑定和进程行为，课程 `make grade` 用来检查注入的 RR 与 Stride 调度类接口。各项验证的结果如下：
+### 5.1 `make grade` 评分结果分析
 
-| 验证项 | 验证方式 | 结果 |
-|--------|----------|------|
-| 调度框架与前序代码 | 编译、临时调度类 QEMU 运行 | 编译通过；内存自检、时钟回调、5 个子进程和回收通过 |
-| RR 调度类 | 宿主机边界测试、QEMU 运行、GDB 切换轨迹 | 边界测试通过；`RR_scheduler` 轮转；每 5 tick 切换 |
-| Stride 调度类 | 宿主机回绕与权重测试、QEMU `priority`、长窗口验证 | 回绕/删除/极端权重通过；权重份额符合长期比例 |
-| Challenge 1 对照 | 4 策略 × 2 创建顺序 × 3 轮 QEMU 基准 | 24 轮原始记录与首次响应/周转统计完成 |
-| 课程评分 | 关闭基准与策略宏后的 `make grade` | 60/60，RR 与 Stride 测试均 PASS |
+在 `code` 目录下执行 `make grade`，四项检查均显示 `OK`，总分为 **60/60**。图中的 `lab6 injection complete` 表示评分脚本已将 RR 和 Stride 测试接入 `sched_init()`。因此，即使内核默认使用 Stride，评分时也会检查 RR 的实现。
 
-### 5.1 调度框架独立验证与集成复验
+![make grade 评分结果，四项检查通过，总分 60/60](images/makegrade.png)
+
+根据[评分脚本](../code/tools/grade.sh)和[注入的测试用例](../code/tools/test_lab6.c)，各项得分及其依据如下。
+
+| 截图中的检查项 | 得分 | 通过依据 |
+|---|---:|---|
+| `RR Scheduler` | 10/10 | 测试进程入队后获得完整时间片，能被选中。最后一个 tick 将时间片减至 0 并置位 `need_resched`，出队后队列计数归零。 |
+| `Stride Scheduler` | 10/10 | 两个测试进程的初始累计步值分别为 0 和 100。调度器选中步值较小的进程并增加其步值，时间片耗尽时请求重新调度。两个进程出队后斜堆为空。 |
+| `check result` | 30/30 | `priority` 成功启动并创建子进程，串口记录中出现 1 至 5 的优先级设置。所有用户进程退出，内存回收检查通过，未出现 `user panic`。 |
+| `check output` | 10/10 | 串口输出包含物理页分配、页表、内核内存分配和虚拟内存自检的成功信息，以及时钟中断初始化信息。 |
+
+前两项用模拟进程检查调度类接口，后两项结合内核启动和用户程序输出检查整个运行过程。图中 `priority` 旁的 `3.2s` 是评分脚本记录的本次测试耗时，不能用来比较调度策略的响应时间或周转时间。四种策略在不同任务顺序下的表现见 [5.5 节](#55-challenge-1-对照实验)。
+
+### 5.2 调度框架独立验证与集成复验
 
 **负责人：** 2412790-杨茜茹
 
@@ -706,9 +678,9 @@ Challenge 2（Linux CFS，自愿选做且不计成绩）本组未实现，重心
 
 图　Stride 下，按优先级从 1 到 5 排列，累计工作量依次为 276000、436000、568000、688000 和 836000，程序输出 `1 2 2 2 3`。工作量随优先级上升。这里的整数结果由程序根据累计工作量换算，短时间运行的结果会有波动。
 
-两次运行均通过内存和页表自检，父进程收齐五个子进程的结果，最终均打印 `all user-mode processes have quit.` 和 `init check memory pass.`。两种策略都能通过公共框架完成进程运行、退出和回收。策略专项验证见 5.2 和 5.3。
+两次运行均通过内存和页表自检，父进程收齐五个子进程的结果，最终均打印 `all user-mode processes have quit.` 和 `init check memory pass.`。两种策略都能通过公共框架完成进程运行、退出和回收。策略专项验证见 5.3 和 5.4。
 
-### 5.2 RR 运行验证
+### 5.3 RR 运行验证
 
 **负责人：** 2413921-程子涵
 
@@ -737,11 +709,11 @@ gdb-multiarch -batch -nx -x report/tests/cheng-rr-trace.gdb
 
 宿主机测试直接链接两个策略，通过 RR 空队列、双进程轮转、重复入队、队列归属、合法剩余时间片保留、耗尽重调度和时间片超限重置用例。框架的 idle 排除由 `sched_class_enqueue()` 保证。[测试源码](tests/cheng-sched.c) · [编译命令与实测输出](logs/cheng-lab6-host.txt)
 
-### 5.3 Stride 运行验证
+### 5.4 Stride 运行验证
 
 **负责人：** 2413921-程子涵
 
-沿用 5.2 设置的 `lab6_tools`，清理 RR 产物，重新构建默认的 Stride 内核，使用课程原版 `priority`。
+沿用 5.3 设置的 `lab6_tools`，清理 RR 产物，重新构建默认的 Stride 内核，使用课程原版 `priority`。
 
 ```sh
 make -C code clean &&
@@ -779,7 +751,7 @@ grep -E '\[Test (RR|Stride) Scheduler\] PASS' "$LAB6_GRADE_SERIAL_PATH"
 
 图　程子涵的 WSL 终端截图，记录 `Total Score: 60/60`、`[Test RR Scheduler] PASS` 和 `[Test Stride Scheduler] PASS`。
 
-### 5.4 Challenge 1 对照实验
+### 5.5 Challenge 1 对照实验
 
 **负责人：** 2411824-于蕾
 
@@ -822,7 +794,7 @@ done
 
 SJF 的长任务先创建组中，实际派发顺序为任务 1、2、0。两个同样短的任务保持创建顺序，长任务从 tick 4 到 tick 23 只派发一次。在单核上，本负载的父进程不会在非抢占子进程开始后并行创建任务。我用宿主机用例补测了长任务已经派发、短任务随后入队的场景，经过多个时钟节拍，长任务的 `need_resched` 仍为 0。Stride 的两组派发顺序恰为任务 2、1、0。这里的任务权重相同，顺序来自初始 stride 相同时的斜堆选取，不能据此推断 Stride 会按任务长度排序。
 
-### 5.5 最终集成与评分
+### 5.6 最终集成与评分
 
 **负责人：** 2411824-于蕾
 
